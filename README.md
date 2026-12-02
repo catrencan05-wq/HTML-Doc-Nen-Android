@@ -115,3 +115,10 @@ Cách thử: cài APK mới, mở app **HTML TTS Nền Mới**, bấm **Mở HTM
 - Âm thanh nền chạy trong Android foreground service, không phụ thuộc WebView chạy tiếp khi khóa màn hình.
 - Chỉ hỗ trợ trực tiếp bản ghi âm `data:` đã có trong file HTML; các định dạng media phức tạp (ví dụ base64 lưu trong mảng JS rồi ráp lúc chạy, nguồn mạng, nhiều video) có thể cần mở rộng thêm.
 - Bản 1.3 thử nghiệm dùng mã gói riêng `vn.htmltts.reader.originalaudio` để không xung đột chữ ký debug của các APK trước. Việc cài được không đồng nghĩa chức năng đã được thử trên thiết bị.
+
+## 1.4 – Sửa 3 dạng HTML âm thanh gốc (02/12/2026)
+- **R673 Giao dịch công bằng**: đọc `ITEMS[].start/end` và `charTimes`; bỏ pinyin `.pysyl` khỏi hàng đợi TTS; hỗ trợ nút ±5 giây, thanh seek và phát từng câu trên bản ghi AAC/MP4.
+- **PHP Security Flaws**: ưu tiên MP3 dài của `<audio id="full">`, không nhầm các audio từ/đoạn ngắn; đọc `data[].start/end`; nút **Từ câu này** và lặp bài/lặp câu đi qua Android.
+- **Five Essays**: nhận 5 bản MP3 lớn trong `const TRACKS=[...]` thay vì chỉ tìm URL ở thẻ `audio`; mỗi chương dùng đúng track index, giữ nguyên các `CLIPS` dùng tra từ; căn mốc từ `BOOK[chapter].items`, bao gồm tiêu đề `#i0`.
+- Các file không có bản ghi âm thật vẫn đọc bằng Android TextToSpeech. Bộ phát `MediaPlayer` là Foreground Service, không phụ thuộc WebView khi khóa màn hình.
+- Bản 1.4 dùng mã gói `vn.htmltts.reader.audiofix14` để cài song song, không cần gỡ ứng dụng v1.3 đã cài bằng debug certificate khác.
