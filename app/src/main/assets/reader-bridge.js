@@ -95,6 +95,44 @@
     nativeQueue = true;
     paused = false;
   }
+  function cueMs(value) {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 1000) : -1;
+  }
+  function buildOriginalCues(rows) {
+    // Prefer actual timestamps supplied by the HTML lesson. Never guess
+    // sentence durations from text length: they will drift off the recording.
+    const cues = rows.map(row => ({
+      start: row.dataset && row.dataset.start != null ? cueMs(row.dataset.start) : -1,
+      end: row.dataset && row.dataset.end != null ? cueMs(row.dataset.end) : -1
+    }));
+    if (cues.some(v => v.start >= 0)) return cues;
+    let source = null;
+    // Some original audio lessons publish their exact timecodes as globals
+    // instead of DOM data attributes (e.g. historical narrative lessons).
+    try { if (typeof timeline !== 'undefined') source = timeline; } catch (_) {}
+    try {
+      if (!source && typeof items !== 'undefined' && Array.isArray(items))
+        source = items;
+    } catch (_) {}
+    if (source && (typeof source === 'object')) {
+      rows.forEach((_, i) => {
+        const entry = source[i];
+        if (Array.isArray(entry) && entry.length >= 2) {
+          cues[i] = {start: cueMs(entry[0]), end: cueMs(entry[1])};
+        } else if (entry && typeof entry === 'object' &&
+                   (entry.start !== undefined || entry.end !== undefined)) {
+          cues[i] = {start: cueMs(entry.start), end: cueMs(entry.end)};
+        }
+      });
+    }
+    return cues;
+  }
+  function useOriginal() {
+    try { return !!(android.hasEmbeddedAudio && android.hasEmbeddedAudio() &&
+                 android.playOriginal && android.originalAudioCount() > 0); }
+    catch (_) { return false; }
+  }
   function startAt(index, single) {
     const rows = detectRows();
     const texts = rows.map(textFromRow).filter(Boolean);
@@ -108,7 +146,13 @@
     clearBrowserVoiceIfNeeded();
     const loopOne = !!document.querySelector('#loopLine.active, [data-loop-one="true"]');
     const loopBook = !!document.querySelector('#loopAll.active, [data-loop-all="true"]');
-    android.queue(json, offset, !!single, title(), loopOne, loopBook);
+    if (useOriginal()) {
+      const cues = buildOriginalCues(rows);
+      // The original audio stays in the Android media service, not a hidden
+      // HTML audio element that can be suspended when the phone locks.
+      android.playOriginal(0, JSON.stringify(cues), offset, !!single,
+                          title(), loopOne, loopBook);
+    } else android.queue(json, offset, !!single, title(), loopOne, loopBook);
     highlight(offset, true);
     if (typeof window.hidePanel === 'function') try { window.hidePanel(); } catch (_) {}
   }
@@ -134,6 +178,30 @@
       nativePlaying = !!event.playing;
       paused = !!event.paused;
       const type = event.type;
+      if (event.mode === 'original') {
+        if (type === 'position' || type === 'snapshot' || type === 'media_progress') {
+          nativeQueue = true;
+          const shown = document.querySelector('.native-reading');
+          const rows = detectRows();
+          if (type !== 'media_progress' || shown !== rows[event.index]) highlight(event.index, true);
+          const progress = document.getElementById('progress');
+          if (progress && event.durationMs > 0)
+            progress.textContent = '🎧 Tiếng gốc ' +
+              Math.floor((event.ms||0)/1000) + 's / ' +
+              Math.floor(event.durationMs/1000) + 's · Nghe nền Android';
+        }
+        if (type === 'end' || type === 'stop') nativeQueue = false;
+        if (type === 'error') {
+          // If Android cannot decode the embedded recording, use the
+          // established native TTS queue rather than playing nothing.
+          const rows = detectRows();
+          const content = rows.map(textFromRow).filter(Boolean);
+          if (content.length && JSON.stringify(content).length < 600000)
+            android.queue(JSON.stringify(content),Math.min(selected,content.length-1),
+                          false,title(),false,false);
+        }
+        return;
+      }
       if (event.single) {
         if (type === 'position' && utterance && !singleStarted && typeof utterance.onstart === 'function') {
           singleStarted = true;
@@ -304,9 +372,9 @@
     }
     const oldEngine=document.querySelector('#engine');
     if(oldEngine && oldEngine.querySelector('option[value="system"]')) {
-      oldEngine.value='system';
+      oldEngine.value = useOriginal() ? 'media' : 'system';
       const media=oldEngine.querySelector('option[value="media"]');
-      if(media){media.disabled=true;media.hidden=true;}
+      if(media){media.disabled=!useOriginal();media.hidden=!useOriginal();}
     }
     rows.forEach(card=>{
       if(card.querySelector('.continue-btn,.native-start-here'))return;
