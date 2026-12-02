@@ -329,6 +329,10 @@ public final class MainActivity extends Activity implements TtsBackgroundService
             m.appendReplacement(output, Matcher.quoteReplacement(replacement));
         }
         m.appendTail(output);
+        synchronized (extractedAudio) {
+            // The longest recording is normally the full narration.
+            extractedAudio.sort((a, b) -> Long.compare(b.length(), a.length()));
+        }
         return output.toString();
     }
 
