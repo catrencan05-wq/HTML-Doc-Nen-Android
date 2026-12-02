@@ -30,6 +30,8 @@ jobs:
           if [[ -z "$SDKMANAGER" ]]; then echo "sdkmanager is missing"; exit 1; fi
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Validate HTML reader JavaScript
+        run: node --check app/src/main/assets/reader-bridge.js
       - name: Compile debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Upload installable debug APK
