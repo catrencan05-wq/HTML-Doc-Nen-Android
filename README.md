@@ -97,3 +97,11 @@ Trên Samsung nếu dịch vụ bị Android tắt, thử cho phép thông báo 
 - Bài 10 môi trường: tiêu đề `#mainLessonTitle`, `.section-title`, `.subsection-title` và các `.sentence-card` tạo ra bằng JavaScript. TTS đọc theo thứ tự hiển thị.
 - Các nút phát trong từng bài được nối với dịch vụ nền; không cần HTML giả lập nền bằng Web Audio.
 - Khi chưa chọn giọng, ứng dụng tự chọn ngôn ngữ tiếng Trung cho câu có chữ Hán (cần có giọng Trung cài trong hệ thống).
+
+## APK sửa lỗi cài đặt (1.2.1)
+
+Bản APK 1.2.1 dùng **mã gói Android mới** `vn.htmltts.reader.universal` và hiển thị là **HTML TTS Nền Mới**. Bản 1.0/1.1/1.2 cũ dùng `vn.htmltts.reader`, vì vậy bản mới cài **song song** mà không phải gỡ hoặc xóa dữ liệu của ứng dụng cũ.
+
+**Tại sao cần mã gói mới?** Các bản APK trước đây do GitHub Actions ký bằng các khóa debug tự tạo ở từng máy chạy, khiến chứng chỉ của các bản khác nhau. Android từ chối cập nhật cùng mã gói bằng khóa khác. Đây là biện pháp khắc phục cho bản thử nghiệm; để cập nhật các bản tiếp theo một cách bình thường phải thiết lập khóa ký cố định trong GitHub Actions Secrets. Không chia sẻ khóa riêng trên kho mã nguồn công khai.
+
+Cách thử: cài APK mới, mở app **HTML TTS Nền Mới**, bấm **Mở HTML**, chọn file mong muốn, rồi bấm **Đọc từ câu chọn**.
