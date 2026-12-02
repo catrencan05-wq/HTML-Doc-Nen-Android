@@ -3,11 +3,11 @@ android {
     namespace 'vn.htmltts.reader'
     compileSdk 35
     defaultConfig {
-        applicationId 'vn.htmltts.reader'
+        applicationId 'vn.htmltts.reader.universal'
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName '1.2.0-beta'
+        versionCode 4
+        versionName '1.2.1-beta-install-fix'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
