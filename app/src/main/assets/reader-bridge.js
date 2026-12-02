@@ -17,6 +17,7 @@
   let addButtonsPending = false;
   let currentFirstRow = null;
   let singleStarted = false;
+  let nativeLoopOne = false, nativeLoopAll = false;
   const tag = 'NATIVE_TTS_BACKGROUND';
   // Supports .entry (legacy history essays), .sentence (modern essays), and generic bilingual cards.
 
@@ -38,20 +39,27 @@
   function sourceText(node) {
     if (!node) return '';
     const clone=node.cloneNode(true);
-    clone.querySelectorAll('.py, .pinyin, .wpinyin, .phonetic, .ipa, .vi, .vi-line, .vi-head, .vietnamese, .meaning, .translation, rt, ruby rt, button, .native-start-here, .snum, .meta').forEach(el => el.remove());
+    clone.querySelectorAll('.py, .pinyin, .wpinyin, .pysyl, .phonetic, .ipa, .vi, .vi-line, .vi-head, .vietnamese, .meaning, .translation, rt, ruby rt, button, .native-start-here, .snum, .meta').forEach(el => el.remove());
     return clean(clone.textContent);
   }
   function getEnglishText(card) {
     // The rich lesson heading contains a separate .han span per character;
     // read the whole title rather than the first character only.
-    if (card.matches('#mainLessonTitle,.playable-title')) return sourceText(card);
-    const selector='.en, .english, .english-text, .en-text, .source-text, .zh-line, .zh-head, .zh, .chinese, .hanzi, .han, [lang="en"], [lang="zh"], [data-lang="en"], [data-lang="zh"]';
+    if (card.matches('#mainLessonTitle,.playable-title,.chapter-title-speaking')) return sourceText(card);
+    const selector='.en, .english, .english-text, .en-text, .source-text, .zhrow, .zh-line, .zh-head, .zh, .chinese, .hanzi, .han, [lang="en"], [lang="zh"], [data-lang="en"], [data-lang="zh"]';
     const source=card.matches(selector) ? card : card.querySelector(selector);
     if (source) return sourceText(source);
     if (card.matches('p,li,#mainLessonTitle,.playable-title')) return sourceText(card);
     return '';
   }
   function detectRows() {
+    if (document.querySelector('.chapter-title-speaking#i0') &&
+        document.querySelector('.reading .sentence')) {
+      const all=[document.querySelector('.chapter-title-speaking#i0'),
+                   ...document.querySelectorAll('.reading .sentence')];
+      const rows=all.filter(isVisible).filter(el=>!!getEnglishText(el));
+      if(rows.length)return rows;
+    }
     // The environment lesson renders headings and sentence cards dynamically;
     // collect in *document order*, not grouped by selector type.
     if (document.querySelector('.sentence-card') &&
@@ -99,31 +107,38 @@
     const n = Number(value);
     return Number.isFinite(n) && n >= 0 ? Math.round(n * 1000) : -1;
   }
+  function originalChapter() {
+    let i=0;
+    try { if (typeof chapter !== 'undefined') i=Number(chapter); } catch (_) {}
+    const count=android.originalAudioCount ? Number(android.originalAudioCount()) : 0;
+    return Number.isInteger(i) && i>=0 && i<count ? i : 0;
+  }
   function buildOriginalCues(rows) {
-    // Prefer actual timestamps supplied by the HTML lesson. Never guess
-    // sentence durations from text length: they will drift off the recording.
-    const cues = rows.map(row => ({
-      start: row.dataset && row.dataset.start != null ? cueMs(row.dataset.start) : -1,
-      end: row.dataset && row.dataset.end != null ? cueMs(row.dataset.end) : -1
+    const cues=rows.map(row=>({
+      start: row.dataset?.start!=null ? cueMs(row.dataset.start):-1,
+      end: row.dataset?.end!=null ? cueMs(row.dataset.end):-1
     }));
-    if (cues.some(v => v.start >= 0)) return cues;
-    let source = null;
-    // Some original audio lessons publish their exact timecodes as globals
-    // instead of DOM data attributes (e.g. historical narrative lessons).
-    try { if (typeof timeline !== 'undefined') source = timeline; } catch (_) {}
+    if(cues.some(v=>v.start>=0))return cues;
+    let source=null;
     try {
-      if (!source && typeof items !== 'undefined' && Array.isArray(items))
-        source = items;
-    } catch (_) {}
-    if (source && (typeof source === 'object')) {
-      rows.forEach((_, i) => {
-        const entry = source[i];
-        if (Array.isArray(entry) && entry.length >= 2) {
-          cues[i] = {start: cueMs(entry[0]), end: cueMs(entry[1])};
-        } else if (entry && typeof entry === 'object' &&
-                   (entry.start !== undefined || entry.end !== undefined)) {
-          cues[i] = {start: cueMs(entry.start), end: cueMs(entry.end)};
-        }
+      if(typeof BOOK!=='undefined'&&Array.isArray(BOOK)&&BOOK[originalChapter()]?.items)
+        source=BOOK[originalChapter()].items;
+    }catch(_){}
+    try {if(!source&&typeof ITEMS!=='undefined'&&Array.isArray(ITEMS))source=ITEMS;}catch(_){}
+    try {if(!source&&typeof data!=='undefined'&&Array.isArray(data))source=data;}catch(_){}
+    try {if(!source&&typeof timeline!=='undefined'&&Array.isArray(timeline))source=timeline;}catch(_){}
+    try {if(!source&&typeof items!=='undefined'&&Array.isArray(items))source=items;}catch(_){}
+    if(source){
+      rows.forEach((row,i)=>{
+        const domIndex=/^i(\d+)$/.exec(row.id||'');
+        const index=domIndex&&source[Number(domIndex[1])]?Number(domIndex[1]):
+          row.dataset?.i!=null&&source[Number(row.dataset.i)]?Number(row.dataset.i):i;
+        const e=source[index];
+        if(Array.isArray(e))cues[i]={start:cueMs(e[0]),end:cueMs(e[1])};
+        else if(e&&typeof e==='object')cues[i]={
+          start:cueMs(e.start??e.speechStart),
+          end:cueMs(e.end??e.speechEnd)
+        };
       });
     }
     return cues;
@@ -136,7 +151,7 @@
   function startAt(index, single) {
     const rows = detectRows();
     const texts = rows.map(textFromRow).filter(Boolean);
-    if (!texts.length) { alert('Không tìm được câu tiếng Anh trong trang đang mở. Hãy chọn bài trước.'); return; }
+    if (!texts.length) { alert('Không tìm được câu để đọc trong trang đang mở.'); return; }
     // Avoid using JSON payloads large enough to exceed Android Binder limits.
     const json = JSON.stringify(texts);
     if (json.length > 600000) { alert('Bài quá dài để phát một lượt. Hãy chia thành bài nhỏ hơn.'); return; }
@@ -144,13 +159,14 @@
     lastRows = rows;
     selected = offset;
     clearBrowserVoiceIfNeeded();
-    const loopOne = !!document.querySelector('#loopLine.active, [data-loop-one="true"]');
-    const loopBook = !!document.querySelector('#loopAll.active, [data-loop-all="true"]');
+    const repeatMode=document.querySelector('#repeatSelect,#repeat')?.value;
+    const loopOne=nativeLoopOne||repeatMode==='one'||!!document.querySelector('#loopLine.active, [data-loop-one="true"]');
+    const loopBook=nativeLoopAll||repeatMode==='all'||!!document.querySelector('#loopAll.active, [data-loop-all="true"]');
     if (useOriginal()) {
       const cues = buildOriginalCues(rows);
       // The original audio stays in the Android media service, not a hidden
       // HTML audio element that can be suspended when the phone locks.
-      android.playOriginal(0, JSON.stringify(cues), offset, !!single,
+      android.playOriginal(originalChapter(), JSON.stringify(cues), offset, !!single,
                           title(), loopOne, loopBook);
     } else android.queue(json, offset, !!single, title(), loopOne, loopBook);
     highlight(offset, true);
@@ -189,6 +205,24 @@
             progress.textContent = '🎧 Tiếng gốc ' +
               Math.floor((event.ms||0)/1000) + 's / ' +
               Math.floor(event.durationMs/1000) + 's · Nghe nền Android';
+        }
+        if(type==='media_progress') {
+          try {
+            if(typeof ITEMS!=='undefined'&&Array.isArray(ITEMS)) {
+              const it=ITEMS[event.index],times=it?.charTimes;
+              if(Array.isArray(times)&&times.length) {
+                const t=(Number(event.ms)||0)/1000;
+                let ci=-1;
+                times.forEach((v,i)=>{if(Number(v)<=t)ci=i;});
+                const row=detectRows()[event.index];
+                if(row) {
+                  const target=row.querySelector('.cu[data-ci="'+ci+'"]');
+                  row.querySelectorAll('.cu.lit').forEach(n=>{if(n!==target)n.classList.remove('lit');});
+                  if(target)target.classList.add('lit');
+                }
+              }
+            }
+          }catch(_){}
         }
         if (type === 'end' || type === 'stop') nativeQueue = false;
         if (type === 'error') {
