@@ -22,10 +22,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Install Android SDK
-        uses: android-actions/setup-android@v3
-      - name: Install Android 35 platform
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Install Android SDK Platform 35
+        shell: bash
+        run: |
+          SDK_PATH="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER=$(find "$SDK_PATH/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n1)
+          if [[ -z "$SDKMANAGER" ]]; then echo "sdkmanager is missing"; exit 1; fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0'
       - name: Compile debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Upload installable debug APK
