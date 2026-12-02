@@ -1,0 +1,85 @@
+# HTML TTS Nền — Ứng dụng đọc mọi bài học HTML bằng giọng Android
+
+**Bản thử nghiệm Android, dùng chung cho các file HTML học tiếng Anh/Trung/Việt.**
+
+## Vì sao cách này khác HTML trong Chrome?
+
+Trang HTML vẫn hiển thị bản dịch, từ điển, IPA và các chức năng tương tác.
+**Android `TextToSpeech` chạy trong `Foreground Service`** xử lý cả danh sách câu.
+Khi màn hình tắt hoặc chuyển ứng dụng, việc đọc **không chờ** JavaScript
+`speechSynthesis.onend` của WebView để chuyển câu. Dịch vụ giữ CPU thức bằng
+`PARTIAL_WAKE_LOCK` trong khi đọc (màn hình vẫn tắt bình thường). Không có MP3.
+
+Đây là cách triển khai phù hợp cho Android, nhưng mã nguồn **chưa được biên dịch
+hoặc kiểm thử thực tế trên Samsung/Android 17** trong môi trường tạo tệp.
+Android hoặc bộ TTS vẫn có thể bị giới hạn bởi chính sách pin, bộ máy TTS, v.v.
+
+## Chức năng
+
+- Mở file `.html` / `.htm` **tự chứa** có trên điện thoại qua nút `📂 Mở HTML`.
+- Có sẵn `Essays 15–22` để kiểm tra, không phải tìm file ngay lần đầu.
+- Giữ trang HTML gốc: bản dịch, từ điển, IPA, tab bài và giao diện.
+- Bấm câu trên trang để chọn, rồi bấm **▶ Đọc từ câu chọn** ở thanh Android.
+- Với mẫu `Essays 15–22`, nút **▶ Nghe nền từ đây** được thêm vào từng câu.
+- Nút `Đọc bài`/`Đọc từ câu đang chọn` trong mẫu Essays được chuyển sang TTS nền.
+- Giọng đọc từ **TextToSpeech API của Android**: chọn tiếng Anh, tiếng Trung,
+  tiếng Việt nếu bộ TTS đang cài có giọng đó. Một giọng dùng chung cho đọc bài và từ.
+- Tạm dừng, đọc tiếp câu hiện tại, câu tiếp theo, dừng từ thông báo khi khóa màn hình.
+- Không MP3, không `Edge Natural`, không cần dùng ứng dụng đọc EPUB/PDF khác.
+
+**Giới hạn tương thích:** File Essays có dạng `.sentence`/`.en` được hỗ trợ trực tiếp.
+File HTML cấu trúc khác vẫn mở để xem, nhưng việc tách câu, đồng bộ tô sáng và
+các nút cũ có thể cần tinh chỉnh mã cho cấu trúc đó. Các file phụ thuộc tài nguyên
+ngoài (JS/CSS/MP3 từ Internet) sẽ không được tải do ứng dụng mặc định chặn mạng.
+File HTML chứa văn bản UTF-8 là lựa chọn phù hợp.
+
+## Cách tạo APK bằng Android Studio
+
+1. Cài Android Studio, dùng Java 17 và Android SDK Platform 35.
+2. Chọn **Open** rồi mở thư mục chứa `settings.gradle`.
+3. Đợi **Gradle Sync** tải Gradle 8.9 / Android Gradle Plugin 8.7.3.
+4. Chọn **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
+5. Tệp cài đặt: `app/build/outputs/apk/debug/app-debug.apk`.
+6. Chép APK vào điện thoại, cho phép cài ứng dụng từ nguồn đó.
+
+## Hoặc build APK không cần Android Studio bằng GitHub Actions
+
+- Tải mã nguồn này lên **repository riêng tư** trên GitHub (giữ nguyên thư mục
+  `.github/workflows/build-apk.yml`).
+- Mở tab **Actions → Build Android APK → Run workflow**.
+- Sau khi job hoàn tất, mở job và tải artifact `HTML-TTS-Nen-Android-APK`.
+- Giải nén artifact và cài `app-debug.apk` lên Android.
+
+Workflow là mã nguồn đi kèm; tại đây **chưa chạy** GitHub Actions.
+
+## Cách dùng trên điện thoại
+
+1. Mở app **HTML TTS Nền**, mặc định có **Essays 15–22**.
+2. Bấm `🎙 Giọng` ở thanh Android để chọn giọng TTS hiện có trên máy.
+   Nên chọn giọng **(có trên máy)**, không yêu cầu mạng nếu muốn đọc offline.
+3. Chạm câu muốn bắt đầu hoặc bấm nút `Nghe nền từ đây` dưới câu đó.
+4. Bấm **▶ Đọc từ câu chọn**, sau đó khóa màn hình hoặc chuyển ứng dụng.
+5. Tạm dừng / tiếp tục qua thông báo Android. Tiếp tục sẽ **đọc lại từ đầu câu
+   hiện tại**, không đọc lại chính xác giữa một từ.
+6. Bấm `📂 Mở HTML` để mở file HTML khác. File đã chọn gần nhất được nhớ lại.
+
+Trên Samsung nếu dịch vụ bị Android tắt, thử cho phép thông báo và xem
+**Cài đặt → Ứng dụng → HTML TTS Nền → Pin → Không hạn chế** (tên mục có thể khác).
+
+## Giới hạn và an toàn
+
+- Chỉ mở các file HTML của bạn hoặc nguồn đáng tin cậy, vì HTML có JavaScript.
+- Không cho phép trang tải mạng và không cho truy cập `file://` từ WebView.
+- Không có quyền truy cập ảnh, danh bạ hay dữ liệu của ứng dụng khác.
+- `ACTION_OPEN_DOCUMENT` chỉ đọc file người dùng chọn, tạo bản sao trong vùng riêng của app.
+- Tín hiệu tô sáng khi app bị khóa có thể chưa cập nhật trên màn hình đang tắt;
+  khi bạn mở lại app, vị trí đọc được đồng bộ từ dịch vụ nền.
+- Đây là mã nguồn **chưa biên dịch**; không có APK cài đặt trong gói ZIP này.
+
+## Cấu trúc
+
+- `app/src/main/java/vn/htmltts/reader/MainActivity.java`: trình mở HTML, thanh điều khiển, bridge JS.
+- `app/src/main/java/vn/htmltts/reader/TtsBackgroundService.java`: dịch vụ TTS và hàng đợi chạy nền.
+- `app/src/main/assets/reader-bridge.js`: chuyển thao tác của HTML sang TTS gốc.
+- `app/src/main/assets/essays_15_22.html`: bài mẫu.
+- `.github/workflows/build-apk.yml`: workflow build bản debug tự động.
