@@ -45,7 +45,7 @@ jobs:
           "$TOOLS/zipalign" -c -v 4 "$APK"
           "$TOOLS/apksigner" verify --verbose --print-certs "$APK"
           "$TOOLS/aapt" dump badging "$APK" | head -n 8
-          "$TOOLS/aapt" dump badging "$APK" | grep -q "package: name='vn.htmltts.reader.audiofix14'"
+          "$TOOLS/aapt" dump badging "$APK" | grep -q "package: name='vn.htmltts.reader.audioverify15'"
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
         with:

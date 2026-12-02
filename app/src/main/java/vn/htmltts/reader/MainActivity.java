@@ -52,8 +52,8 @@ public final class MainActivity extends Activity implements TtsBackgroundService
     private TtsBackgroundService tts;
     private boolean bound = false;
     private boolean bindingRequested = false;
-    private TextView status, filename, voiceButton, speedButton;
-    private Button pauseButton, originalButton;
+    private TextView status, filename, voiceButton, speedButton, audioInfo;
+    private Button pauseButton, originalButton, directAudioButton;
     private String currentTitle = "Essays 15–22";
     private String selectedVoice = "";
     private volatile boolean preferOriginal = true;
@@ -109,6 +109,8 @@ public final class MainActivity extends Activity implements TtsBackgroundService
         controls.setOrientation(LinearLayout.HORIZONTAL); controls.setGravity(Gravity.CENTER_VERTICAL);
         controls.addView(button("📂 Mở HTML", v -> openPicker()));
         controls.addView(button("▶ Đọc từ câu chọn", v -> callJs("window.__NativeReader&&window.__NativeReader.readFromSelection();")));
+        directAudioButton = button("🎧 Phát tiếng gốc", v -> chooseAndPlayOriginal());
+        controls.addView(directAudioButton);
         pauseButton = button("⏸ Tạm dừng", v -> sendAction(servicePaused ? TtsBackgroundService.RESUME : TtsBackgroundService.PAUSE));
         controls.addView(pauseButton);
         controls.addView(button("⏹ Dừng", v -> sendAction(TtsBackgroundService.STOP)));
@@ -133,7 +135,11 @@ public final class MainActivity extends Activity implements TtsBackgroundService
         row.addView(voiceButton, new LinearLayout.LayoutParams(0, dp(36), 2));
         row.addView(speedButton, new LinearLayout.LayoutParams(0, dp(36), 1));
         root.addView(row);
-        status = text("Chọn câu rồi bấm Đọc từ câu chọn. Khóa màn hình sẽ dùng TTS nền Android.", 11);
+        audioInfo = text("🎧 Đang tìm âm thanh gốc…", 12);
+        audioInfo.setSingleLine(true);
+        audioInfo.setTextColor(Color.rgb(5, 113, 90));
+        root.addView(audioInfo, new LinearLayout.LayoutParams(-1, dp(26)));
+        status = text("Chọn câu hoặc phát bản thu gốc trực tiếp.", 11);
         status.setSingleLine(true);
         root.addView(status, new LinearLayout.LayoutParams(-1, dp(28)));
         web = new WebView(this);
@@ -375,6 +381,69 @@ public final class MainActivity extends Activity implements TtsBackgroundService
         return raw;
     }
 
+    private void showSourceCount() {
+        if (audioInfo == null) return;
+        int count; long bytes=0;
+        synchronized (extractedAudio) {
+            count=extractedAudio.size();
+            for(File f : extractedAudio) bytes+=f.length();
+        }
+        if(count>0) {
+            audioInfo.setText("✅ Tìm thấy " + count + " bản ghi âm gốc · " +
+                String.format(Locale.ROOT, "%.1f MB", bytes/1048576.0) +
+                " · Bấm 🎧 Phát tiếng gốc để kiểm tra");
+            directAudioButton.setEnabled(true);
+        } else {
+            audioInfo.setText("⚠️ File này chưa tìm được bản thu nhúng · dùng giọng TTS");
+            directAudioButton.setEnabled(false);
+        }
+    }
+    private void chooseAndPlayOriginal() {
+        final ArrayList<File> sources;
+        synchronized (extractedAudio) { sources = new ArrayList<>(extractedAudio); }
+        if (sources.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Kiểm tra âm thanh gốc")
+                .setMessage("Không có bản ghi âm nhúng nào được trích xuất từ file HTML hiện tại.")
+                .setPositiveButton("Đóng", null).show();
+            return;
+        }
+        if (sources.size() == 1) {
+            playOriginalDirect(0);
+            return;
+        }
+        String[] options = new String[sources.size()];
+        for(int i=0; i<sources.size(); i++) {
+            options[i] = "Bản thu " + (i+1) + " · " +
+                String.format(Locale.ROOT,"%.1f MB",sources.get(i).length()/1048576.0);
+        }
+        new AlertDialog.Builder(this).setTitle("Chọn bản ghi âm gốc")
+            .setItems(options,(dialog,which)->playOriginalDirect(which))
+            .setNegativeButton("Hủy",null).show();
+    }
+    private void playOriginalDirect(int n) {
+        final File source;
+        synchronized (extractedAudio) {
+            if(n<0 || n>=extractedAudio.size()) return;
+            source=extractedAudio.get(n);
+        }
+        if(!source.isFile() || source.length()<48000) {
+            Toast.makeText(this, "Bản ghi âm không còn tồn tại hoặc bị lỗi",Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent i=new Intent(this,TtsBackgroundService.class)
+            .setAction(TtsBackgroundService.ORIGINAL);
+        i.putExtra("file",source.getAbsolutePath());
+        i.putExtra("cues","[]");
+        i.putExtra("index",0);
+        i.putExtra("single",false);
+        i.putExtra("repeatOne",false);
+        i.putExtra("repeatAll",false);
+        i.putExtra("title",currentTitle+" · bản gốc "+(n+1));
+        i.putExtra("rate",1.0f);
+        status.setText("Đang mở bản gốc " +(n+1)+ " · " + source.length() + " bytes");
+        startSpeaking(i);
+    }
+
     private void loadHtml(byte[] data) throws IOException {
         // Current ChatGPT-produced files are UTF-8, self-contained HTML.
         String raw = new String(data, StandardCharsets.UTF_8);
@@ -393,9 +462,8 @@ public final class MainActivity extends Activity implements TtsBackgroundService
         Matcher m = Pattern.compile("<head(?:\\s[^>]*)?>", Pattern.CASE_INSENSITIVE).matcher(raw);
         String ready = m.find() ? raw.substring(0, m.end()) + injection + raw.substring(m.end()) : injection + raw;
         filename.setText("📄 " + currentTitle);
-        status.setText((extractedAudio.isEmpty() ? "Không có tiếng gốc · dùng TTS" :
-            "Đã nhận " + extractedAudio.size() + " bản tiếng gốc · " +
-            (preferOriginal ? "Ưu tiên phát gốc" : "Chỉ dùng TTS")) + " · " + currentTitle);
+        showSourceCount();
+        status.setText("Sẵn sàng · " + currentTitle);
         // Virtual HTTPS origin permits localStorage but no network/filesystem privileges.
         web.loadDataWithBaseURL("https://offline-tts.local/lesson.html", ready, "text/html", "UTF-8", null);
     }

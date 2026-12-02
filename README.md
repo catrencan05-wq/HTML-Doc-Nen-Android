@@ -122,3 +122,12 @@ Cách thử: cài APK mới, mở app **HTML TTS Nền Mới**, bấm **Mở HTM
 - **Five Essays**: nhận 5 bản MP3 lớn trong `const TRACKS=[...]` thay vì chỉ tìm URL ở thẻ `audio`; mỗi chương dùng đúng track index, giữ nguyên các `CLIPS` dùng tra từ; căn mốc từ `BOOK[chapter].items`, bao gồm tiêu đề `#i0`.
 - Các file không có bản ghi âm thật vẫn đọc bằng Android TextToSpeech. Bộ phát `MediaPlayer` là Foreground Service, không phụ thuộc WebView khi khóa màn hình.
 - Bản 1.4 dùng mã gói `vn.htmltts.reader.audiofix14` để cài song song, không cần gỡ ứng dụng v1.3 đã cài bằng debug certificate khác.
+
+## 1.5 – Kiểm tra tiếng gốc trực tiếp (tránh phụ thuộc JavaScript trong HTML)
+
+- Mở HTML: một dòng cố định trên giao diện Android báo **Tìm thấy N bản ghi âm gốc** và tổng dung lượng, không còn bị trạng thái phát ghi đè.
+- Bấm **🎧 Phát tiếng gốc** ngay thanh công cụ Android: ứng dụng phát trực tiếp MediaPlayer từ bản thu đã giải mã, không phụ thuộc vào các nút Play của HTML hoặc mốc câu.
+- Nếu file có nhiều bản thu, ví dụ Five Essays có 5 chương, chọn bản thu trong danh sách.
+- **Đọc từ câu chọn** tiếp tục lấy mốc thời gian để phát; nếu HTML không nhận diện được câu nhưng có bản thu thật, phát từ đầu bản gốc thay vì báo không có nội dung.
+- Khi không có tiếng gốc: dòng thông báo nói rõ, và dùng TTS Android như bình thường.
+- Kiểm thử trích xuất trên ba file người dùng gửi: R673 (1 AAC/M4A), PHP Security Flaws (1 MP3), Five Essays (5 MP3). Không lưu nội dung tài liệu của người dùng trong repo.
