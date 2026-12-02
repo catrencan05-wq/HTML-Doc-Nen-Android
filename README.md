@@ -83,3 +83,9 @@ Trên Samsung nếu dịch vụ bị Android tắt, thử cho phép thông báo 
 - `app/src/main/assets/reader-bridge.js`: chuyển thao tác của HTML sang TTS gốc.
 - `app/src/main/assets/essays_15_22.html`: bài mẫu.
 - `.github/workflows/build-apk.yml`: workflow build bản debug tự động.
+
+## Tương thích HTML đời trước
+
+- Nhận dạng cả `.entry` (các bài Lịch sử Đảng), `.sentence` (Essays) và các khối song ngữ thông dụng.
+- Dùng nút **Đọc từ câu chọn** hoặc **▶ Nghe nền từ đây** để phát liên tục qua TTS của Android.
+- Với HTML có MP3 nhúng rất lớn, nên dùng bản đã bỏ MP3; không cần thay đổi phần Anh–Việt hoặc từ điển.
