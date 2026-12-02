@@ -105,3 +105,13 @@ Bản APK 1.2.1 dùng **mã gói Android mới** `vn.htmltts.reader.universal` v
 **Tại sao cần mã gói mới?** Các bản APK trước đây do GitHub Actions ký bằng các khóa debug tự tạo ở từng máy chạy, khiến chứng chỉ của các bản khác nhau. Android từ chối cập nhật cùng mã gói bằng khóa khác. Đây là biện pháp khắc phục cho bản thử nghiệm; để cập nhật các bản tiếp theo một cách bình thường phải thiết lập khóa ký cố định trong GitHub Actions Secrets. Không chia sẻ khóa riêng trên kho mã nguồn công khai.
 
 Cách thử: cài APK mới, mở app **HTML TTS Nền Mới**, bấm **Mở HTML**, chọn file mong muốn, rồi bấm **Đọc từ câu chọn**.
+
+## Phiên bản 1.3 — ưu tiên bản ghi âm gốc
+
+- **🎧 Gốc ưu tiên** (mặc định): nếu HTML nhúng bản ghi `data:audio/*;base64` hoặc `data:video/mp4;base64` đủ dài, ứng dụng giải mã bản thu vào bộ nhớ riêng và phát bằng Android `MediaPlayer` trong dịch vụ nền. Không sử dụng giọng tổng hợp để thay thế bản thu.
+- **🎙 Chỉ TTS**: đọc chữ Hán / tiếng Anh bằng giọng có sẵn trong thiết bị như bản trước.
+- Khi HTML có `data-start`/`data-end` hoặc `timeline`/`items` chứa mốc giây tương ứng câu, phát từ câu chọn đúng mốc âm thanh. Thiếu mốc đồng bộ thì phát **toàn bộ bản thu từ đầu**, không đoán thời lượng từng câu.
+- TTS tiếp tục là giải pháp dự phòng khi không có bản thu hợp lệ hoặc Android không giải mã được âm thanh.
+- Âm thanh nền chạy trong Android foreground service, không phụ thuộc WebView chạy tiếp khi khóa màn hình.
+- Chỉ hỗ trợ trực tiếp bản ghi âm `data:` đã có trong file HTML; các định dạng media phức tạp (ví dụ base64 lưu trong mảng JS rồi ráp lúc chạy, nguồn mạng, nhiều video) có thể cần mở rộng thêm.
+- Bản 1.3 thử nghiệm dùng mã gói riêng `vn.htmltts.reader.originalaudio` để không xung đột chữ ký debug của các APK trước. Việc cài được không đồng nghĩa chức năng đã được thử trên thiết bị.
