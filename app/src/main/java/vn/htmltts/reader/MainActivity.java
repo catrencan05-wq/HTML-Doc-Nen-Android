@@ -276,7 +276,17 @@ public final class MainActivity extends Activity implements TtsBackgroundService
     private void loadHtml(byte[] data) throws IOException {
         // Current ChatGPT-produced files are UTF-8, self-contained HTML.
         String raw = new String(data, StandardCharsets.UTF_8);
-        String injection = "<script>" + asset("reader-bridge.js") + "</script>";
+        // Older interactive HTML lessons sometimes embed a 14+ MB MP3 as
+        // data:audio/... in an <audio src="..."> element. We use native TTS,
+        // so remove only that embedded source, keeping the lesson untouched.
+        // This prevents large HTML payloads from exhausting WebView memory.
+        raw = Pattern.compile("(?i)\\s+src\\s*=\\s*([\"'])data:audio/[^\"']+\\1")
+            .matcher(raw).replaceAll("");
+        // Historical Chinese lessons call new NoSleep(). Their remote CDN
+        // is intentionally blocked by the offline reader. Native Android
+        // TTS owns the wake lock, so a harmless compatibility shim suffices.
+        String compatibility = "<script>window.NoSleep=window.NoSleep||function(){this.enable=function(){};this.disable=function(){}};</script>";
+        String injection = compatibility + "<script>" + asset("reader-bridge.js") + "</script>";
         Matcher m = Pattern.compile("<head(?:\\s[^>]*)?>", Pattern.CASE_INSENSITIVE).matcher(raw);
         String ready = m.find() ? raw.substring(0, m.end()) + injection + raw.substring(m.end()) : injection + raw;
         filename.setText("📄 " + currentTitle);
