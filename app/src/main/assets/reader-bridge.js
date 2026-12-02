@@ -151,7 +151,17 @@
   function startAt(index, single) {
     const rows = detectRows();
     const texts = rows.map(textFromRow).filter(Boolean);
-    if (!texts.length) { alert('Không tìm được câu để đọc trong trang đang mở.'); return; }
+    if (!texts.length) {
+      if (useOriginal()) {
+        // Source file is confirmed to have a recording, even if its sentence
+        // DOM is nonstandard. Play the full original track rather than fail.
+        nativeQueue = true;
+        android.playOriginal(originalChapter(), '[]', 0, false, title(), false, false);
+        return;
+      }
+      alert('Không tìm thấy câu để đọc và không có bản ghi âm gốc.');
+      return;
+    }
     // Avoid using JSON payloads large enough to exceed Android Binder limits.
     const json = JSON.stringify(texts);
     if (json.length > 600000) { alert('Bài quá dài để phát một lượt. Hãy chia thành bài nhỏ hơn.'); return; }
