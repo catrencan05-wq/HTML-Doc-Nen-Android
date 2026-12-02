@@ -298,55 +298,61 @@
   }
   function intercept(event) {
     const target=event.target;
-    if (!(target instanceof Element)) return;
+    if(!(target instanceof Element))return;
     const btn=target.closest('button');
-    const inline=btn ? (btn.getAttribute('onclick')||'') : '';
-    const action=btn && (
-      ['playAll','playNext','play','playBtn','pause','stop','stopBtn',
-       'prev','next','repeatBtn'].includes(btn.id)
-      || btn.classList.contains('playone')
-      || btn.classList.contains('continue-btn')
-      || btn.classList.contains('native-start-here')
-      || /^(?:togglePlay|stopPlay|nextSentence|prevSentence)\s*\(/.test(inline)
+    const inline=btn?(btn.getAttribute('onclick')||''):'';
+    const id=btn?.id||'';
+    const action=btn&&(
+      ['playAll','playNext','playFrom','playOne','play','playBtn',
+       'pause','stop','stopBtn','prev','next','back','forward',
+       'repeatBtn','repOne','repAll','repeatOne','repeatAll'].includes(id)
+      ||btn.classList.contains('playone')
+      ||btn.classList.contains('speak-sentence')
+      ||btn.classList.contains('continue-btn')
+      ||btn.classList.contains('native-start-here')
+      ||/^(?:togglePlay|stopPlay|nextSentence|prevSentence)\s*\(/.test(inline)
     );
-    if (action) {
-      event.preventDefault(); event.stopImmediatePropagation();
-      const id=btn.id;
-      const rows=detectRows();
-      if (!rows.length) return;
+    if(action){
+      event.preventDefault();event.stopImmediatePropagation();
+      const rows=detectRows();if(!rows.length)return;
       const nearest=btn.closest('.sentence,.entry,.sentence-group,.sentence-card,.card,.line,.pair,.line-item,.section-title,.subsection-title');
-      const position=nearest ? rows.indexOf(nearest) : -1;
-      if (btn.classList.contains('continue-btn')||btn.classList.contains('native-start-here')) {
+      const position=nearest?rows.indexOf(nearest):-1;
+      if(btn.classList.contains('continue-btn')||btn.classList.contains('native-start-here'))
         startAt(Math.max(0,position),false);
-      } else if (btn.classList.contains('playone')) {
+      else if(btn.classList.contains('playone')||btn.classList.contains('speak-sentence'))
         startAt(Math.max(0,position),true);
-      } else if (id==='playAll') startAt(0,false);
-      else if (id==='playNext'||id==='play'||id==='playBtn'||/^togglePlay\s*\(/.test(inline)) {
-        if (paused && nativeQueue) android.resume();
+      else if(id==='playAll')startAt(0,false);
+      else if(id==='playOne')startAt(locateSelected(rows),true);
+      else if(['playNext','playFrom','play','playBtn'].includes(id)||/^togglePlay\s*\(/.test(inline)){
+        if(paused&&nativeQueue)android.resume();
         else startAt(locateSelected(rows),false);
-      } else if (id==='pause') {
-        if (paused) android.resume(); else android.pause();
-      } else if (id==='stop'||id==='stopBtn'||/^stopPlay\s*\(/.test(inline)) {
-        utterance=null; nativeQueue=false; android.stop();
-      } else if (id==='prev'||id==='next'||/^(?:nextSentence|prevSentence)\s*\(/.test(inline)) {
+      }else if(id==='pause'){
+        if(paused)android.resume();else android.pause();
+      }else if(['stop','stopBtn'].includes(id)||/^stopPlay\s*\(/.test(inline)){
+        utterance=null;nativeQueue=false;android.stop();
+      }else if(id==='back'||id==='forward'){
+        if(useOriginal()&&android.jumpOriginalMs)
+          android.jumpOriginalMs(id==='back'?-5000:5000);
+        else startAt(Math.max(0,Math.min(rows.length-1,locateSelected(rows)+(id==='back'?-1:1))),false);
+      }else if(id==='prev'||id==='next'||/^(?:nextSentence|prevSentence)\s*\(/.test(inline)){
         const move=(id==='next'||/^nextSentence\s*\(/.test(inline))?1:-1;
         startAt(Math.max(0,Math.min(rows.length-1,locateSelected(rows)+move)),false);
-      } else if (id==='repeatBtn') {
-        const active=!btn.classList.contains('native-loop-all');
-        btn.classList.toggle('native-loop-all',active);
-        btn.textContent='🔁 Lặp lại: '+(active?'Bật':'Tắt');
-        if(android.repeats)android.repeats(false,active);
+      }else if(['repeatBtn','repOne','repAll','repeatOne','repeatAll'].includes(id)){
+        const one=['repOne','repeatOne'].includes(id);
+        if(one){nativeLoopOne=!nativeLoopOne;if(nativeLoopOne)nativeLoopAll=false;}
+        else{nativeLoopAll=!nativeLoopAll;if(nativeLoopAll)nativeLoopOne=false;}
+        btn.classList.toggle('active',one?nativeLoopOne:nativeLoopAll);
+        btn.textContent=(one?'🔁 Lặp câu: ':'🔂 Lặp bài: ')+((one?nativeLoopOne:nativeLoopAll)?'Bật':'Tắt');
+        if(android.repeats)android.repeats(nativeLoopOne,nativeLoopAll);
       }
       return;
     }
-    const card=target.closest('.sentence,.entry,.sentence-group,.sentence-card,.card,.line,.line-item,.pair,.section-title,.subsection-title,#mainLessonTitle');
-    if (!card || target.closest('.word,.dict,.dictionary,#dictionary,#popup')) return;
+    const card=target.closest('.sentence,.entry,.sentence-group,.sentence-card,.card,.line,.line-item,.pair,.section-title,.subsection-title,#mainLessonTitle,.chapter-title-speaking');
+    if(!card||target.closest('.word,.wgroup,.cu,.pysyl,.dict,.dictionary,#dictionary,#popup,#dict'))return;
     chooseSentence(card);
-    // Legacy lessons bind click-to-play with browser audio/speechSynthesis.
-    // For these profiles route it to native single-sentence reading.
-    if(card.matches('.entry,.sentence-group,.card,.sentence-card,.section-title,.subsection-title,#mainLessonTitle')) {
-      event.preventDefault(); event.stopImmediatePropagation();
-      const rows=detectRows(); const index=rows.indexOf(card);
+    if(card.matches('.entry,.sentence-group,.card,.sentence-card,.section-title,.subsection-title,#mainLessonTitle,.chapter-title-speaking')){
+      event.preventDefault();event.stopImmediatePropagation();
+      const index=detectRows().indexOf(card);
       if(index>=0)startAt(index,true);
     }
   }
@@ -366,10 +372,14 @@
   document.addEventListener('input', function(event) {
     if (event.target && event.target.id === 'rate' && android.setSpeed)
       android.setSpeed(Number(event.target.value));
-    if (event.target && event.target.id === 'seek') {
-      const rows=detectRows();
-      selected=Math.max(0,Math.min(rows.length-1,Math.round(Number(event.target.value)/100*(rows.length-1))));
-      const picked=rows[selected]; if(picked) chooseSentence(picked);
+    if(event.target && event.target.id==='seek'){
+      if(useOriginal()&&android.seekOriginalMs)
+        android.seekOriginalMs(Math.round(Number(event.target.value)*1000));
+      else{
+        const rows=detectRows();
+        selected=Math.max(0,Math.min(rows.length-1,Math.round(Number(event.target.value)/Number(event.target.max||100)*(rows.length-1))));
+        const picked=rows[selected];if(picked)chooseSentence(picked);
+      }
       event.stopImmediatePropagation();
     }
   }, true);
@@ -380,9 +390,10 @@
     }
   }, true);
   document.addEventListener('change', function(event) {
-    if (event.target?.id==='repeatSelect' && android.repeats) {
+    if ((event.target?.id==='repeatSelect'||event.target?.id==='repeat') && android.repeats) {
       const mode=event.target.value;
-      android.repeats(mode==='one', mode==='all');
+      nativeLoopOne=mode==='one';nativeLoopAll=mode==='all';
+      android.repeats(nativeLoopOne,nativeLoopAll);
       event.stopImmediatePropagation();
     }
     if (event.target?.id==='rateSelect' && android.setSpeed) {
