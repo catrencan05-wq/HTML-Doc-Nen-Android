@@ -42,6 +42,9 @@
     return clean(clone.textContent);
   }
   function getEnglishText(card) {
+    // The rich lesson heading contains a separate .han span per character;
+    // read the whole title rather than the first character only.
+    if (card.matches('#mainLessonTitle,.playable-title')) return sourceText(card);
     const selector='.en, .english, .english-text, .en-text, .source-text, .zh-line, .zh-head, .zh, .chinese, .hanzi, .han, [lang="en"], [lang="zh"], [data-lang="en"], [data-lang="zh"]';
     const source=card.matches(selector) ? card : card.querySelector(selector);
     if (source) return sourceText(source);
