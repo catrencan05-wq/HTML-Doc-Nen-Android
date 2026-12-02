@@ -33,30 +33,49 @@
     }
     return true;
   }
+  // Extract only the source language. Chinese lessons often put pinyin
+  // *inside* each written word, so textContent alone is incorrect.
+  function sourceText(node) {
+    if (!node) return '';
+    const clone=node.cloneNode(true);
+    clone.querySelectorAll('.py, .pinyin, .wpinyin, .phonetic, .ipa, .vi, .vi-line, .vi-head, .vietnamese, .meaning, .translation, rt, ruby rt, button, .native-start-here, .snum, .meta').forEach(el => el.remove());
+    return clean(clone.textContent);
+  }
   function getEnglishText(card) {
-    const node = card.querySelector('.en, .english, .english-text, .en-text, .source-text, .chinese, .zh, [lang="en"], [lang="zh"], [data-lang="en"], [data-lang="zh"]');
-    return clean(node ? node.textContent : (card.matches('p,li') ? card.textContent : ''));
+    const selector='.en, .english, .english-text, .en-text, .source-text, .zh-line, .zh-head, .zh, .chinese, .hanzi, .han, [lang="en"], [lang="zh"], [data-lang="en"], [data-lang="zh"]';
+    const source=card.matches(selector) ? card : card.querySelector(selector);
+    if (source) return sourceText(source);
+    if (card.matches('p,li,#mainLessonTitle,.playable-title')) return sourceText(card);
+    return '';
   }
   function detectRows() {
-    const patterns = [
-      '.sentence', '.entry', '.sentence-card', '.sentence-row', '.bilingual-sentence',
-      '.pair', '.line-item', '.line', '.segment', '.paragraph-item'
-    ];
-    for (const p of patterns) {
-      const nodes = Array.from(document.querySelectorAll(p)).filter(isVisible);
-      const meaningful = nodes.filter(node => !!getEnglishText(node));
-      if (meaningful.length > 0) return meaningful;
+    // The environment lesson renders headings and sentence cards dynamically;
+    // collect in *document order*, not grouped by selector type.
+    if (document.querySelector('.sentence-card') &&
+        document.querySelector('.section-title,.subsection-title')) {
+      const all=Array.from(document.querySelectorAll(
+        '#mainLessonTitle,.section-title,.subsection-title,.sentence-card'));
+      const rows=all.filter(isVisible).filter(el=>!!getEnglishText(el));
+      if (rows.length) return rows;
     }
-    const direct = Array.from(document.querySelectorAll(
-      '.en, .english, .english-text, .en-text, .source-text, .zh, .chinese, p[lang="en"], p[lang="zh"]'
-    )).filter(isVisible);
-    if (direct.length > 0) return direct.filter(el => clean(el.textContent));
+    const patterns = [
+      '.sentence', '.entry', '.sentence-group', '.sentence-card',
+      '.card', '.sentence-row', '.bilingual-sentence', '.pair',
+      '.line-item', '.line', '.segment', '.paragraph-item'
+    ];
+    for (const pattern of patterns) {
+      const nodes=Array.from(document.querySelectorAll(pattern)).filter(isVisible);
+      const meaningful=nodes.filter(node=>!!getEnglishText(node));
+      if (meaningful.length) return meaningful;
+    }
+    const direct=Array.from(document.querySelectorAll(
+      '.en, .english, .english-text, .en-text, .source-text, .zh, .chinese, .zh-line, p[lang="en"], p[lang="zh"]'
+    )).filter(isVisible).filter(el=>!!sourceText(el));
+    if (direct.length) return direct;
     return Array.from(document.querySelectorAll('article p, main p'))
-      .filter(isVisible).filter(p => clean(p.textContent).length > 10);
+      .filter(isVisible).filter(p=>sourceText(p).length>10);
   }
-  function textFromRow(card) {
-    return getEnglishText(card) || clean(card.textContent);
-  }
+  function textFromRow(card) { return getEnglishText(card) || sourceText(card); }
   function locateSelected(rows) {
     if (rows.length && currentFirstRow && rows[0] !== currentFirstRow) selected = 0;
     const marked = rows.findIndex(r => r.classList.contains('chosen') || r.classList.contains('native-chosen'));
@@ -97,7 +116,7 @@
     if (found) {
       found.classList.add('native-reading');
       if (scroll && document.visibilityState === 'visible') {
-        const scroller = found.closest('.sentence, .entry, .sentence-card, .pair, .line, .line-item') || found;
+        const scroller = found.closest('.sentence,.entry,.sentence-group,.sentence-card,.card,.section-title,.subsection-title,.pair,.line,.line-item') || found;
         scroller.scrollIntoView({block: 'center', behavior: 'smooth'});
       }
     }
@@ -173,45 +192,57 @@
     card.classList.add('native-chosen');
   }
   function intercept(event) {
-    const target = event.target;
+    const target=event.target;
     if (!(target instanceof Element)) return;
-    const btn = target.closest('button');
-    if (btn && (['playAll', 'playNext', 'play', 'stop', 'pause', 'next', 'prev'].includes(btn.id) || btn.classList.contains('continue-btn'))) {
+    const btn=target.closest('button');
+    const inline=btn ? (btn.getAttribute('onclick')||'') : '';
+    const action=btn && (
+      ['playAll','playNext','play','playBtn','pause','stop','stopBtn',
+       'prev','next','repeatBtn'].includes(btn.id)
+      || btn.classList.contains('playone')
+      || btn.classList.contains('continue-btn')
+      || btn.classList.contains('native-start-here')
+      || /^(?:togglePlay|stopPlay|nextSentence|prevSentence)\s*\(/.test(inline)
+    );
+    if (action) {
       event.preventDefault(); event.stopImmediatePropagation();
-      if (btn.id === 'playAll') startAt(0, false);
-      else if (btn.id === 'playNext' || btn.id === 'play') {
-        const rows=detectRows();
-        if (btn.id === 'play' && paused && nativeQueue) android.resume();
-        else startAt(locateSelected(rows), false);
-      }
-      else if (btn.id === 'stop') { utterance = null; android.stop(); }
-      else if (btn.id === 'pause') { if (paused) android.resume(); else android.pause(); }
-      else if (btn.id === 'next' || btn.id === 'prev') {
-        const rows=detectRows();
-        startAt(Math.max(0,Math.min(rows.length-1,locateSelected(rows)+(btn.id==='next'?1:-1))), false);
-      }
-      else if (btn.classList.contains('continue-btn')) {
-        const card=btn.closest('.sentence, .entry, .sentence-card, .line, .pair, .line-item');
-        const rows=detectRows(); startAt(Math.max(0, rows.indexOf(card)), false);
-      }
-      return;
-    }
-    if (btn && btn.classList.contains('native-start-here')) {
-      event.preventDefault(); event.stopImmediatePropagation();
-      const card=btn.closest('.sentence, .entry, .sentence-card, .line, .pair, .line-item');
+      const id=btn.id;
       const rows=detectRows();
-      startAt(Math.max(0, rows.indexOf(card)), false);
+      if (!rows.length) return;
+      const nearest=btn.closest('.sentence,.entry,.sentence-group,.sentence-card,.card,.line,.pair,.line-item,.section-title,.subsection-title');
+      const position=nearest ? rows.indexOf(nearest) : -1;
+      if (btn.classList.contains('continue-btn')||btn.classList.contains('native-start-here')) {
+        startAt(Math.max(0,position),false);
+      } else if (btn.classList.contains('playone')) {
+        startAt(Math.max(0,position),true);
+      } else if (id==='playAll') startAt(0,false);
+      else if (id==='playNext'||id==='play'||id==='playBtn'||/^togglePlay\s*\(/.test(inline)) {
+        if (paused && nativeQueue) android.resume();
+        else startAt(locateSelected(rows),false);
+      } else if (id==='pause') {
+        if (paused) android.resume(); else android.pause();
+      } else if (id==='stop'||id==='stopBtn'||/^stopPlay\s*\(/.test(inline)) {
+        utterance=null; nativeQueue=false; android.stop();
+      } else if (id==='prev'||id==='next'||/^(?:nextSentence|prevSentence)\s*\(/.test(inline)) {
+        const move=(id==='next'||/^nextSentence\s*\(/.test(inline))?1:-1;
+        startAt(Math.max(0,Math.min(rows.length-1,locateSelected(rows)+move)),false);
+      } else if (id==='repeatBtn') {
+        const active=!btn.classList.contains('native-loop-all');
+        btn.classList.toggle('native-loop-all',active);
+        btn.textContent='🔁 Lặp lại: '+(active?'Bật':'Tắt');
+        if(android.repeats)android.repeats(false,active);
+      }
       return;
     }
-    const card = target.closest('.sentence, .entry, .sentence-card, .line, .line-item, .pair');
-    if (card && !target.closest('.word')) {
-      chooseSentence(card);
-      // Legacy history pages attach their own click-to-play handler to .entry.
-      // Intercept it to avoid replacing the native background queue with browser speech.
-      if (card.classList.contains('entry')) {
-        event.preventDefault(); event.stopImmediatePropagation();
-        startAt(Math.max(0, detectRows().indexOf(card)), true);
-      }
+    const card=target.closest('.sentence,.entry,.sentence-group,.sentence-card,.card,.line,.line-item,.pair,.section-title,.subsection-title,#mainLessonTitle');
+    if (!card || target.closest('.word,.dict,.dictionary,#dictionary,#popup')) return;
+    chooseSentence(card);
+    // Legacy lessons bind click-to-play with browser audio/speechSynthesis.
+    // For these profiles route it to native single-sentence reading.
+    if(card.matches('.entry,.sentence-group,.card,.sentence-card,.section-title,.subsection-title,#mainLessonTitle')) {
+      event.preventDefault(); event.stopImmediatePropagation();
+      const rows=detectRows(); const index=rows.indexOf(card);
+      if(index>=0)startAt(index,true);
     }
   }
   document.addEventListener('click', intercept, true);
@@ -243,34 +274,43 @@
       event.stopImmediatePropagation();
     }
   }, true);
+  document.addEventListener('change', function(event) {
+    if (event.target?.id==='repeatSelect' && android.repeats) {
+      const mode=event.target.value;
+      android.repeats(mode==='one', mode==='all');
+      event.stopImmediatePropagation();
+    }
+    if (event.target?.id==='rateSelect' && android.setSpeed) {
+      android.setSpeed(Number(event.target.value));
+      event.stopImmediatePropagation();
+    }
+  },true);
   function installButtons() {
     if (!document.body) return;
     if (!document.getElementById('native-background-style')) {
-      const style=document.createElement('style'); style.id='native-background-style';
+      const style=document.createElement('style');style.id='native-background-style';
       style.textContent='.native-reading{outline:3px solid #5193db!important;outline-offset:-2px;}' +
         '.native-chosen{border-left:5px solid #248b7f!important;}' +
         '.native-start-here{margin:6px 0 4px 5px;font-size:12px!important;padding:5px 8px!important;}' +
-        '#voices, label[for="voices"] {display:none!important}';
+        '#voices,label[for="voices"]{display:none!important}';
       document.head.appendChild(style);
     }
-    // For other HTML lessons, add a "start in background from here" control
-    // even if they originally had no dedicated continue button.
     const rows=detectRows();
-    if (rows.length && rows[0] !== currentFirstRow) {
-      selected = 0; currentFirstRow = rows[0]; lastRows = rows;
+    if (rows.length && rows[0]!==currentFirstRow) {
+      selected=0;currentFirstRow=rows[0];lastRows=rows;
     }
     const oldEngine=document.querySelector('#engine');
-    if (oldEngine && oldEngine.querySelector('option[value="system"]')) {
+    if(oldEngine && oldEngine.querySelector('option[value="system"]')) {
       oldEngine.value='system';
-      const legacyAudio=oldEngine.querySelector('option[value="media"]');
-      if (legacyAudio) {legacyAudio.disabled=true; legacyAudio.hidden=true;}
+      const media=oldEngine.querySelector('option[value="media"]');
+      if(media){media.disabled=true;media.hidden=true;}
     }
-    rows.forEach((card) => {
-      if (card.querySelector('.continue-btn, .native-start-here')) return;
-      if (!card.matches('.sentence, .entry, .sentence-card, .line, .line-item, .pair')) return;
-      const button=document.createElement('button'); button.type='button';
-      button.className='native-start-here'; button.textContent='▶ Nghe nền từ đây';
-      card.appendChild(button);
+    rows.forEach(card=>{
+      if(card.querySelector('.continue-btn,.native-start-here'))return;
+      if(!card.matches('.sentence,.entry,.sentence-group,.sentence-card,.card,.line,.line-item,.pair,.section-title,.subsection-title'))return;
+      const btn=document.createElement('button');btn.type='button';
+      btn.className='native-start-here';btn.textContent='▶ Nghe nền từ đây';
+      card.appendChild(btn);
     });
   }
   function soonInstall() {
