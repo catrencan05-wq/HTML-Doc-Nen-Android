@@ -289,51 +289,90 @@ public final class MainActivity extends Activity implements TtsBackgroundService
         } catch (Exception e) { Toast.makeText(this, "Lỗi mở file: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
     }
     private String unpackOriginalSound(String raw) throws IOException {
-        // Drop the previous document's extracted clips before loading another.
-        // Full original HTML remains in last_opened.html for reopen/recovery.
+        // Preserve user's original HTML file on disk. Extract only real recordings.
         synchronized (extractedAudio) {
             for (File f : extractedAudio) if (f.exists()) f.delete();
             extractedAudio.clear();
         }
-        // Only genuinely embedded recorded files, not small WebAudio/no-sleep tones.
-        final Pattern mediaPattern = Pattern.compile(
-            "data:(audio/[a-zA-Z0-9.+-]+|video/mp4);base64,([A-Za-z0-9+/=\\r\\n]{60000,})",
-            Pattern.CASE_INSENSITIVE);
-        Matcher m = mediaPattern.matcher(raw);
-        StringBuffer output = new StringBuffer();
-        int totalBytes = 0, count = 0;
-        while (m.find()) {
-            String mime = m.group(1).toLowerCase(Locale.ROOT);
-            String base64 = m.group(2);
-            String replacement = "data:" + mime + ";base64,";
-            if (count < 12 && base64.length() < 60_000_000 &&
-                totalBytes + (base64.length() * 3L / 4L) <= 120_000_000L) {
-                try {
-                    byte[] audio = Base64.decode(base64, Base64.DEFAULT);
-                    if (audio.length >= 48000) {
-                        String suffix = mime.contains("wav") ? ".wav" :
-                            mime.contains("ogg") ? ".ogg" :
-                            mime.contains("mp4") || mime.contains("aac") ? ".m4a" :
-                            mime.contains("webm") ? ".webm" : ".mp3";
-                        File file = new File(getFilesDir(), "original_audio_" + count + suffix);
-                        try (FileOutputStream out = new FileOutputStream(file)) {
-                            out.write(audio);
+
+        // Five Essays: the full chapter MP3s are quoted base64 strings in
+        // const TRACKS=[...], while CLIPS holds 1000+ short word/sentence files.
+        // Extract TRACKS in chapter order: DO NOT sort by size.
+        boolean hasChapterTracks = false;
+        Matcher tracks = Pattern.compile(
+            "(?s)\\bconst\\s+TRACKS\\s*=\\s*\\[(.*?)\\]\\s*;").matcher(raw);
+        if (tracks.find()) {
+            String list = tracks.group(1);
+            Matcher chunks = Pattern.compile("\"([A-Za-z0-9+/]{60000,}={0,2})\"").matcher(list);
+            StringBuffer cleaned = new StringBuffer();
+            int chapterIndex = 0;
+            while (chunks.find()) {
+                String replacement = chunks.group(0);
+                if (chapterIndex < 12 && chunks.group(1).length() < 40_000_000) {
+                    try {
+                        byte[] content = Base64.decode(chunks.group(1), Base64.DEFAULT);
+                        if (content.length >= 48000) {
+                            File target = new File(getFilesDir(), "original_track_" + chapterIndex + ".mp3");
+                            try (FileOutputStream out = new FileOutputStream(target)) {
+                                out.write(content);
+                            }
+                            synchronized (extractedAudio) { extractedAudio.add(target); }
+                            chapterIndex++;
+                            replacement = "\"\"";
                         }
-                        synchronized (extractedAudio) { extractedAudio.add(file); }
-                        totalBytes += audio.length; count++;
-                    } else replacement = m.group(0);
-                } catch (Exception e) {
-                    replacement = m.group(0); // Preserve unrecognized audio.
+                    } catch (IllegalArgumentException e) {
+                        // Bad track stays in the HTML and can still be handled normally.
+                    }
                 }
-            } else replacement = m.group(0);
-            m.appendReplacement(output, Matcher.quoteReplacement(replacement));
+                chunks.appendReplacement(cleaned, Matcher.quoteReplacement(replacement));
+            }
+            chunks.appendTail(cleaned);
+            if (chapterIndex > 0) {
+                raw = raw.substring(0, tracks.start(1)) + cleaned +
+                      raw.substring(tracks.end(1));
+                hasChapterTracks = true;
+            }
         }
-        m.appendTail(output);
-        synchronized (extractedAudio) {
-            // The longest recording is normally the full narration.
-            extractedAudio.sort((a, b) -> Long.compare(b.length(), a.length()));
+
+        // Other lessons: first sizable embedded audio is the full recording
+        // (R673 audio/mp4, PHP lesson full MP3). Do not mistakenly promote
+        // per-word clips or no-sleep tones to full-lesson narration.
+        if (!hasChapterTracks) {
+            final Pattern mediaPattern = Pattern.compile(
+                "data:(audio/[a-zA-Z0-9.+-]+|video/mp4);base64,([A-Za-z0-9+/=\\r\\n]{60000,})",
+                Pattern.CASE_INSENSITIVE);
+            Matcher media = mediaPattern.matcher(raw);
+            StringBuffer cleaned = new StringBuffer();
+            boolean extractedFull = false;
+            while (media.find()) {
+                String replacement = media.group(0);
+                String mime = media.group(1).toLowerCase(Locale.ROOT);
+                String encoded = media.group(2);
+                if (!extractedFull && encoded.length() < 60_000_000) {
+                    try {
+                        byte[] content = Base64.decode(encoded, Base64.DEFAULT);
+                        if (content.length > 120_000) {
+                            String ext = mime.contains("mp4") || mime.contains("aac") ? ".m4a" :
+                                mime.contains("wav") ? ".wav" :
+                                mime.contains("ogg") ? ".ogg" : ".mp3";
+                            File target = new File(getFilesDir(), "original_full" + ext);
+                            try (FileOutputStream out = new FileOutputStream(target)) {
+                                out.write(content);
+                            }
+                            synchronized (extractedAudio) { extractedAudio.add(target); }
+                            extractedFull = true;
+                            replacement = "data:" + mime + ";base64,";
+                        }
+                    } catch (IllegalArgumentException e) {
+                        // No decoded recording: retain its original HTML representation.
+                    }
+                }
+                media.appendReplacement(cleaned, Matcher.quoteReplacement(replacement));
+            }
+            media.appendTail(cleaned);
+            raw = cleaned.toString();
         }
-        return output.toString();
+        return raw;
     }
 
     private void loadHtml(byte[] data) throws IOException {
@@ -397,6 +436,18 @@ public final class MainActivity extends Activity implements TtsBackgroundService
             intent.putExtra("repeatAll", repeatAll);
             intent.putExtra("rate", 1.0f); // Recorded audio must sound natural.
             runOnUiThread(() -> startSpeaking(intent));
+        }
+        @JavascriptInterface public void seekOriginalMs(int absoluteMs) {
+            Intent i = new Intent(MainActivity.this, TtsBackgroundService.class)
+                .setAction(TtsBackgroundService.SEEK_ORIGINAL);
+            i.putExtra("absoluteMs", Math.max(0, absoluteMs));
+            runOnUiThread(() -> startService(i));
+        }
+        @JavascriptInterface public void jumpOriginalMs(int relativeMs) {
+            Intent i = new Intent(MainActivity.this, TtsBackgroundService.class)
+                .setAction(TtsBackgroundService.JUMP_ORIGINAL);
+            i.putExtra("relativeMs", Math.max(-60000, Math.min(60000, relativeMs)));
+            runOnUiThread(() -> startService(i));
         }
         @JavascriptInterface public void queue(String strings, int from, boolean one,
                                                String chapter, boolean loopOne, boolean loopBook) {
