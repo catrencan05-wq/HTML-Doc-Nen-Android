@@ -7,6 +7,8 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
@@ -19,6 +21,7 @@ import android.speech.tts.Voice;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Locale;
@@ -27,6 +30,7 @@ import java.util.Set;
 /** Native queue: the next sentence is scheduled by Android, not WebView JS. */
 public final class TtsBackgroundService extends Service {
     static final String START = "vn.htmltts.reader.START";
+    static final String ORIGINAL = "vn.htmltts.reader.PLAY_ORIGINAL";
     static final String SAY = "vn.htmltts.reader.SAY";
     static final String PAUSE = "vn.htmltts.reader.PAUSE";
     static final String RESUME = "vn.htmltts.reader.RESUME";
@@ -50,6 +54,44 @@ public final class TtsBackgroundService extends Service {
     private float speed = .90f;
     private Locale automaticLanguage = Locale.US;
     private int index, generation, errors;
+    private MediaPlayer originalPlayer;
+    private boolean originalMode, originalReady;
+    private int originalDuration, originalPosition;
+    private final ArrayList<Integer> cueStarts = new ArrayList<>();
+    private final ArrayList<Integer> cueEnds = new ArrayList<>();
+    private final Runnable mediaClock = new Runnable() {
+        @Override public void run() {
+            if (!originalMode || originalPlayer == null || !playing || paused || !originalReady) return;
+            try {
+                originalPosition = originalPlayer.getCurrentPosition();
+                int next = index;
+                for (int i = 0; i < cueStarts.size(); i++) {
+                    int start = cueStarts.get(i);
+                    if (start >= 0 && start <= originalPosition + 120) next = i;
+                }
+                if (next != index && !single && !repeatOne) {
+                    index = next;
+                    publish("position", "");
+                    refreshNotification();
+                }
+                if (index < cueEnds.size() && cueEnds.get(index) > 0
+                    && originalPosition >= cueEnds.get(index) - 70) {
+                    if (repeatOne) {
+                        seekOriginalTo(index);
+                    } else if (single) {
+                        finish();
+                        return;
+                    }
+                }
+                publish("media_progress", "");
+                main.postDelayed(this, 450);
+            } catch (Exception ex) {
+                publish("error", "Không thể phát tiếp âm thanh gốc: " + ex.getMessage());
+                stopPlayback();
+            }
+        }
+    };
+
 
     @Override public void onCreate() {
         super.onCreate();
@@ -61,7 +103,7 @@ public final class TtsBackgroundService extends Service {
         voiceId = getSharedPreferences("reader", MODE_PRIVATE).getString("voice", "");
         engine = new TextToSpeech(this, result -> main.post(() -> {
             ready = result == TextToSpeech.SUCCESS;
-            if (!ready) { publish("error", "Bộ TTS Android không khởi tạo được."); stopPlayback(); return; }
+            if (!ready) { if (!originalMode) { publish("error", "Bộ TTS Android không khởi tạo được."); stopPlayback(); } return; }
             engine.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
@@ -146,6 +188,10 @@ public final class TtsBackgroundService extends Service {
     void updateRate(float value) {
         speed = Math.max(.55f, Math.min(1.6f, value));
         if (ready && engine != null) engine.setSpeechRate(speed);
+        if (originalReady && originalPlayer != null) {
+            try { originalPlayer.setPlaybackParams(new PlaybackParams().setSpeed(speed)); }
+            catch (Exception ignored) {}
+        }
     }
 
     private void lockCpu() {
@@ -158,7 +204,13 @@ public final class TtsBackgroundService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || intent.getAction() == null) return START_NOT_STICKY;
         String action = intent.getAction();
+        if (ORIGINAL.equals(action)) {
+            startOriginal(intent);
+            return START_NOT_STICKY;
+        }
         if (START.equals(action) || SAY.equals(action)) {
+            releaseOriginal();
+            originalMode = false;
             // Invoked while Activity is visible; foreground is entered synchronously.
             enterForeground();
             generation++;
@@ -203,20 +255,41 @@ public final class TtsBackgroundService extends Service {
             case PAUSE:
                 if (playing) {
                     paused = true; playing = false; generation++;
-                    if (engine != null) engine.stop();
+                    if (originalMode) {
+                        if (originalPlayer != null && originalReady) {
+                            try { originalPlayer.pause(); originalPosition = originalPlayer.getCurrentPosition(); } catch (Exception ignored) {}
+                        }
+                    } else if (engine != null) engine.stop();
                     unlockCpu(); refreshNotification(); publish("pause", "");
                 }
                 break;
             case RESUME:
-                if (paused && !sentences.isEmpty()) {
+                if (paused && (originalMode || !sentences.isEmpty())) {
                     paused = false; playing = true; generation++; lockCpu();
-                    if (ready) sayCurrent();
+                    if (originalMode) {
+                        if (originalPlayer != null && originalReady) {
+                            try { originalPlayer.start(); main.removeCallbacks(mediaClock); main.post(mediaClock); } catch (Exception ignored) {}
+                        }
+                    } else if (ready) sayCurrent();
                     refreshNotification(); publish("position", "");
                 }
                 break;
             case NEXT:
             case PREVIOUS:
-                if (!sentences.isEmpty()) {
+                if (originalMode && originalPlayer != null) {
+                    if (!cueStarts.isEmpty() && cueStarts.stream().anyMatch(t -> t >= 0)) {
+                        index = Math.max(0, Math.min(cueStarts.size()-1, index + (NEXT.equals(action) ? 1 : -1)));
+                        seekOriginalTo(index);
+                    } else if (originalReady) {
+                        int delta = NEXT.equals(action) ? 15000 : -15000;
+                        int nextMs = Math.max(0, Math.min(originalDuration, originalPlayer.getCurrentPosition() + delta));
+                        originalPlayer.seekTo(nextMs);
+                        originalPosition = nextMs;
+                    }
+                    paused = false; playing = true; lockCpu();
+                    if (originalReady) { originalPlayer.start(); main.removeCallbacks(mediaClock); main.post(mediaClock); }
+                    refreshNotification(); publish("position", "");
+                } else if (!sentences.isEmpty()) {
                     index = Math.max(0, Math.min(sentences.size()-1, index + (NEXT.equals(action) ? 1 : -1)));
                     generation++;
                     if (engine != null) engine.stop();
@@ -229,6 +302,100 @@ public final class TtsBackgroundService extends Service {
             default: break;
         }
         return START_NOT_STICKY;
+    }
+
+    private void startOriginal(Intent intent) {
+        // The caller selects only media extracted into private internal storage.
+        String path = intent.getStringExtra("file");
+        File source = path == null ? null : new File(path);
+        try {
+            if (source == null || !source.isFile() || !source.getCanonicalPath().startsWith(
+                getFilesDir().getCanonicalPath() + File.separator))
+                throw new IllegalArgumentException("Tệp âm thanh không hợp lệ");
+        } catch (Exception e) {
+            publish("error", "Không tìm thấy âm thanh gốc hợp lệ.");
+            return;
+        }
+        enterForeground();
+        if (engine != null) engine.stop();
+        releaseOriginal();
+        originalMode = true;
+        originalPosition = 0; originalDuration = 0;
+        cueStarts.clear(); cueEnds.clear(); sentences.clear();
+        try {
+            JSONArray cues = new JSONArray(intent.getStringExtra("cues"));
+            if (cues.length() > 3000) throw new IllegalArgumentException("Quá nhiều mục");
+            for (int i = 0; i < cues.length(); i++) {
+                JSONObject cue = cues.optJSONObject(i);
+                cueStarts.add(cue == null ? -1 : cue.optInt("start", -1));
+                cueEnds.add(cue == null ? -1 : cue.optInt("end", -1));
+            }
+        } catch (Exception ignored) {}
+        index = Math.max(0, Math.min(intent.getIntExtra("index", 0), Math.max(0, cueStarts.size()-1)));
+        title = intent.getStringExtra("title") == null ? "Bản ghi âm gốc" : intent.getStringExtra("title");
+        repeatOne = intent.getBooleanExtra("repeatOne", false);
+        repeatAll = intent.getBooleanExtra("repeatAll", false);
+        single = intent.getBooleanExtra("single", false);
+        speed = Math.max(.55f, Math.min(1.6f, intent.getFloatExtra("rate", 1f)));
+        playing = true; paused = false; lockCpu(); refreshNotification(); publish("position", "");
+        try {
+            originalPlayer = new MediaPlayer();
+            originalPlayer.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+            originalPlayer.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
+            originalPlayer.setDataSource(source.getAbsolutePath());
+            originalPlayer.setOnPreparedListener(mp -> {
+                if (!originalMode || mp != originalPlayer) return;
+                originalReady = true;
+                originalDuration = Math.max(0, mp.getDuration());
+                if (index < cueStarts.size() && cueStarts.get(index) >= 0)
+                    seekOriginalTo(index);
+                try {
+                    if (Math.abs(speed - 1f) > .01f)
+                        mp.setPlaybackParams(new PlaybackParams().setSpeed(speed));
+                    if (playing && !paused) mp.start();
+                    main.removeCallbacks(mediaClock);
+                    main.post(mediaClock);
+                    publish("position", "");
+                } catch (Exception ex) {
+                    publish("error", "Giải mã âm thanh gốc thất bại: " + ex.getMessage());
+                    stopPlayback();
+                }
+            });
+            originalPlayer.setOnCompletionListener(mp -> {
+                if (!originalMode || mp != originalPlayer) return;
+                if (repeatAll || repeatOne) {
+                    int restart = repeatOne ? index : 0;
+                    seekOriginalTo(restart);
+                    mp.start(); main.removeCallbacks(mediaClock); main.post(mediaClock);
+                } else finish();
+            });
+            originalPlayer.setOnErrorListener((mp, what, extra) -> {
+                publish("error", "Android không hỗ trợ định dạng âm thanh gốc này.");
+                stopPlayback(); return true;
+            });
+            originalPlayer.prepareAsync();
+        } catch (Exception e) {
+            publish("error", "Không mở được bản ghi âm gốc: " + e.getMessage());
+            stopPlayback();
+        }
+    }
+    private void seekOriginalTo(int target) {
+        if (!originalReady || originalPlayer == null) return;
+        if (target < 0 || target >= cueStarts.size()) return;
+        int ms = cueStarts.get(target);
+        if (ms < 0) return;
+        originalPosition = Math.min(ms, originalDuration);
+        originalPlayer.seekTo(originalPosition);
+    }
+    private void releaseOriginal() {
+        main.removeCallbacks(mediaClock);
+        originalReady = false;
+        if (originalPlayer != null) {
+            try { originalPlayer.reset(); originalPlayer.release(); } catch (Exception ignored) {}
+            originalPlayer = null;
+        }
     }
 
     private void sayCurrent() {
@@ -272,12 +439,14 @@ public final class TtsBackgroundService extends Service {
     }
     private void finish() {
         playing = false; paused = false; unlockCpu(); publish("end", "");
+        releaseOriginal(); originalMode = false;
         if (foreground) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; }
         stopSelf();
     }
     private void stopPlayback() {
         generation++; playing = false; paused = false;
         if (engine != null) engine.stop();
+        releaseOriginal(); originalMode = false;
         unlockCpu(); publish("stop", "");
         if (foreground) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; }
         stopSelf();
@@ -289,6 +458,9 @@ public final class TtsBackgroundService extends Service {
             data.put("type", type); data.put("index", index);
             data.put("total", sentences.size()); data.put("single", single);
             data.put("playing", playing); data.put("paused", paused);
+            data.put("mode", originalMode ? "original" : "tts");
+            data.put("ms", originalPosition);
+            data.put("durationMs", originalDuration);
             data.put("title", title); data.put("message", message);
         } catch (Exception ignored) { }
         return data;
@@ -306,7 +478,8 @@ public final class TtsBackgroundService extends Service {
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle("HTML TTS Nền · " + title)
-            .setContentText(paused ? "Tạm dừng tại câu " + (index+1) : (single ? "Đang phát âm" : "Đang đọc câu " + (index+1) + "/" + sentences.size()))
+            .setContentText(paused ? "Tạm dừng" : originalMode ? "Đang phát tiếng gốc · khóa màn hình vẫn nghe" :
+                (single ? "Đang phát âm" : "Đang đọc câu " + (index+1) + "/" + sentences.size()))
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
@@ -328,6 +501,7 @@ public final class TtsBackgroundService extends Service {
     }
     @Override public void onDestroy() {
         unlockCpu();
+        releaseOriginal();
         if (engine != null) { engine.stop(); engine.shutdown(); engine = null; }
         super.onDestroy();
     }
