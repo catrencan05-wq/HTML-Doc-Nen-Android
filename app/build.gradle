@@ -3,11 +3,11 @@ android {
     namespace 'vn.htmltts.reader'
     compileSdk 35
     defaultConfig {
-        applicationId 'vn.htmltts.reader.originalaudio'
+        applicationId 'vn.htmltts.reader.audiofix14'
         minSdk 26
         targetSdk 35
-        versionCode 5
-        versionName '1.3.0-beta-original-audio'
+        versionCode 6
+        versionName '1.4.0-beta-audiofix'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

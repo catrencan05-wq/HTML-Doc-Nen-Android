@@ -31,6 +31,8 @@ import java.util.Set;
 public final class TtsBackgroundService extends Service {
     static final String START = "vn.htmltts.reader.START";
     static final String ORIGINAL = "vn.htmltts.reader.PLAY_ORIGINAL";
+    static final String SEEK_ORIGINAL = "vn.htmltts.reader.SEEK_ORIGINAL";
+    static final String JUMP_ORIGINAL = "vn.htmltts.reader.JUMP_ORIGINAL";
     static final String SAY = "vn.htmltts.reader.SAY";
     static final String PAUSE = "vn.htmltts.reader.PAUSE";
     static final String RESUME = "vn.htmltts.reader.RESUME";
@@ -248,6 +250,23 @@ public final class TtsBackgroundService extends Service {
             return START_NOT_STICKY;
         }
         switch (action) {
+            case SEEK_ORIGINAL:
+            case JUMP_ORIGINAL:
+                if (originalMode && originalReady && originalPlayer != null) {
+                    try {
+                        int desired = SEEK_ORIGINAL.equals(action) ?
+                            intent.getIntExtra("absoluteMs", 0) :
+                            originalPlayer.getCurrentPosition() + intent.getIntExtra("relativeMs", 0);
+                        desired = Math.max(0, Math.min(originalDuration, desired));
+                        originalPlayer.seekTo(desired);
+                        originalPosition = desired;
+                        for (int i = 0; i < cueStarts.size(); i++) {
+                            if (cueStarts.get(i) >= 0 && cueStarts.get(i) <= desired + 120) index = i;
+                        }
+                        refreshNotification(); publish("position", "");
+                    } catch (Exception ignored) {}
+                }
+                break;
             case REPEATS:
                 repeatOne = intent.getBooleanExtra("repeatOne", false);
                 repeatAll = intent.getBooleanExtra("repeatAll", false);
