@@ -103,7 +103,7 @@ public final class TtsBackgroundService extends Service {
         voiceId = getSharedPreferences("reader", MODE_PRIVATE).getString("voice", "");
         engine = new TextToSpeech(this, result -> main.post(() -> {
             ready = result == TextToSpeech.SUCCESS;
-            if (!ready) { publish("error", "Bộ TTS Android không khởi tạo được."); stopPlayback(); return; }
+            if (!ready) { if (!originalMode) { publish("error", "Bộ TTS Android không khởi tạo được."); stopPlayback(); } return; }
             engine.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
