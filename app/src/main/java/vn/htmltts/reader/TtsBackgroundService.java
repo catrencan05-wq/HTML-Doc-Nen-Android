@@ -48,6 +48,7 @@ public final class TtsBackgroundService extends Service {
     private boolean ready, playing, paused, single, repeatOne, repeatAll, foreground;
     private String voiceId = "", utteranceId = "", title = "Tài liệu HTML";
     private float speed = .90f;
+    private Locale automaticLanguage = Locale.US;
     private int index, generation, errors;
 
     @Override public void onCreate() {
@@ -119,6 +120,27 @@ public final class TtsBackgroundService extends Service {
             }
         }
         engine.setLanguage(Locale.US);
+        automaticLanguage = Locale.US;
+    }
+
+    // Select the Android Chinese engine automatically for Hanzi text
+    // when the user has not explicitly chosen a voice. Do not alter
+    // a deliberate voice selection in the Android toolbar.
+    private void adaptLanguageForText(String text) {
+        if (engine == null || !ready || !voiceId.isEmpty()) return;
+        boolean hasHanzi = false;
+        for (int offset = 0; offset < text.length();) {
+            int ch = text.codePointAt(offset);
+            if ((ch >= 0x3400 && ch <= 0x9FFF) || (ch >= 0x20000 && ch <= 0x2FA1F)) {
+                hasHanzi = true; break;
+            }
+            offset += Character.charCount(ch);
+        }
+        Locale desired = hasHanzi ? Locale.SIMPLIFIED_CHINESE : Locale.US;
+        if (!automaticLanguage.equals(desired)) {
+            int result = engine.setLanguage(desired);
+            if (result >= TextToSpeech.LANG_AVAILABLE) automaticLanguage = desired;
+        }
     }
 
     void updateRate(float value) {
@@ -216,6 +238,7 @@ public final class TtsBackgroundService extends Service {
         if (text.length() > TextToSpeech.getMaxSpeechInputLength())
             text = text.substring(0, TextToSpeech.getMaxSpeechInputLength());
         utteranceId = generation + ":" + index;
+        adaptLanguageForText(text);
         engine.setSpeechRate(speed);
         publish("position", "");
         int res = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId);
