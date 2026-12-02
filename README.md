@@ -89,3 +89,11 @@ Trên Samsung nếu dịch vụ bị Android tắt, thử cho phép thông báo 
 - Nhận dạng cả `.entry` (các bài Lịch sử Đảng), `.sentence` (Essays) và các khối song ngữ thông dụng.
 - Dùng nút **Đọc từ câu chọn** hoặc **▶ Nghe nền từ đây** để phát liên tục qua TTS của Android.
 - Với HTML có MP3 nhúng rất lớn, nên dùng bản đã bỏ MP3; không cần thay đổi phần Anh–Việt hoặc từ điển.
+
+## Kiểu HTML đã bổ sung từ v1.2
+
+- Bài 6: `.sentence-group .chinese`, xử lý mã NoSleep cũ ngay trong ứng dụng.
+- Công việc thực sự tốt: `.card .zh` cùng pinyin nằm bên trong từng từ; TTS chỉ đọc chữ Hán. Khi mở, ứng dụng tự bỏ âm thanh MP3 nhúng vì dịch vụ TTS nền dùng giọng Android.
+- Bài 10 môi trường: tiêu đề `#mainLessonTitle`, `.section-title`, `.subsection-title` và các `.sentence-card` tạo ra bằng JavaScript. TTS đọc theo thứ tự hiển thị.
+- Các nút phát trong từng bài được nối với dịch vụ nền; không cần HTML giả lập nền bằng Web Audio.
+- Khi chưa chọn giọng, ứng dụng tự chọn ngôn ngữ tiếng Trung cho câu có chữ Hán (cần có giọng Trung cài trong hệ thống).
