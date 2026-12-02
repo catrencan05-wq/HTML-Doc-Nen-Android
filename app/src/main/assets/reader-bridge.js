@@ -18,6 +18,7 @@
   let currentFirstRow = null;
   let singleStarted = false;
   const tag = 'NATIVE_TTS_BACKGROUND';
+  // Supports .entry (legacy history essays), .sentence (modern essays), and generic bilingual cards.
 
   function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
   function isVisible(el) {
@@ -38,7 +39,7 @@
   }
   function detectRows() {
     const patterns = [
-      '.sentence', '.sentence-card', '.sentence-row', '.bilingual-sentence',
+      '.sentence', '.entry', '.sentence-card', '.sentence-row', '.bilingual-sentence',
       '.pair', '.line-item', '.line', '.segment', '.paragraph-item'
     ];
     for (const p of patterns) {
@@ -96,7 +97,7 @@
     if (found) {
       found.classList.add('native-reading');
       if (scroll && document.visibilityState === 'visible') {
-        const scroller = found.closest('.sentence, .sentence-card, .pair, .line, .line-item') || found;
+        const scroller = found.closest('.sentence, .entry, .sentence-card, .pair, .line, .line-item') || found;
         scroller.scrollIntoView({block: 'center', behavior: 'smooth'});
       }
     }
@@ -175,42 +176,73 @@
     const target = event.target;
     if (!(target instanceof Element)) return;
     const btn = target.closest('button');
-    if (btn && (btn.id === 'playAll' || btn.id === 'playNext' || btn.id === 'stop' || btn.id === 'pause' || btn.classList.contains('continue-btn'))) {
+    if (btn && (['playAll', 'playNext', 'play', 'stop', 'pause', 'next', 'prev'].includes(btn.id) || btn.classList.contains('continue-btn'))) {
       event.preventDefault(); event.stopImmediatePropagation();
       if (btn.id === 'playAll') startAt(0, false);
-      else if (btn.id === 'playNext') { const rows=detectRows(); startAt(locateSelected(rows), false); }
+      else if (btn.id === 'playNext' || btn.id === 'play') {
+        const rows=detectRows();
+        if (btn.id === 'play' && paused && nativeQueue) android.resume();
+        else startAt(locateSelected(rows), false);
+      }
       else if (btn.id === 'stop') { utterance = null; android.stop(); }
       else if (btn.id === 'pause') { if (paused) android.resume(); else android.pause(); }
+      else if (btn.id === 'next' || btn.id === 'prev') {
+        const rows=detectRows();
+        startAt(Math.max(0,Math.min(rows.length-1,locateSelected(rows)+(btn.id==='next'?1:-1))), false);
+      }
       else if (btn.classList.contains('continue-btn')) {
-        const card=btn.closest('.sentence, .sentence-card, .line, .pair, .line-item');
+        const card=btn.closest('.sentence, .entry, .sentence-card, .line, .pair, .line-item');
         const rows=detectRows(); startAt(Math.max(0, rows.indexOf(card)), false);
       }
       return;
     }
     if (btn && btn.classList.contains('native-start-here')) {
       event.preventDefault(); event.stopImmediatePropagation();
-      const card=btn.closest('.sentence, .sentence-card, .line, .pair, .line-item');
+      const card=btn.closest('.sentence, .entry, .sentence-card, .line, .pair, .line-item');
       const rows=detectRows();
       startAt(Math.max(0, rows.indexOf(card)), false);
       return;
     }
-    const card = target.closest('.sentence, .sentence-card, .line, .line-item, .pair');
-    if (card && !target.closest('.word')) chooseSentence(card);
+    const card = target.closest('.sentence, .entry, .sentence-card, .line, .line-item, .pair');
+    if (card && !target.closest('.word')) {
+      chooseSentence(card);
+      // Legacy history pages attach their own click-to-play handler to .entry.
+      // Intercept it to avoid replacing the native background queue with browser speech.
+      if (card.classList.contains('entry')) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        startAt(Math.max(0, detectRows().indexOf(card)), true);
+      }
+    }
   }
   document.addEventListener('click', intercept, true);
   document.addEventListener('click', function (event) {
     const el = event.target;
     if (!(el instanceof Element)) return;
     const b = el.closest('button');
-    if (b && (b.id === 'loopLine' || b.id === 'loopAll') && android.repeats) {
+    if (b && (b.id === 'loopLine' || b.id === 'loopAll' || b.id === 'repeat') && android.repeats) {
       // Original HTML handler toggles button.active on the target before bubble.
-      android.repeats(!!document.querySelector('#loopLine.active'), !!document.querySelector('#loopAll.active'));
+      if (b.id === 'repeat') {
+        const label=b.textContent||'';
+        android.repeats(label.includes('Lặp câu'), label.includes('Lặp bài'));
+      } else android.repeats(!!document.querySelector('#loopLine.active'), !!document.querySelector('#loopAll.active'));
     }
   }, false);
   document.addEventListener('input', function(event) {
     if (event.target && event.target.id === 'rate' && android.setSpeed)
       android.setSpeed(Number(event.target.value));
-  });
+    if (event.target && event.target.id === 'seek') {
+      const rows=detectRows();
+      selected=Math.max(0,Math.min(rows.length-1,Math.round(Number(event.target.value)/100*(rows.length-1))));
+      const picked=rows[selected]; if(picked) chooseSentence(picked);
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  document.addEventListener('change', function(event) {
+    if (event.target && event.target.id === 'speed' && android.setSpeed) {
+      android.setSpeed(Number(event.target.value));
+      event.stopImmediatePropagation();
+    }
+  }, true);
   function installButtons() {
     if (!document.body) return;
     if (!document.getElementById('native-background-style')) {
@@ -227,9 +259,15 @@
     if (rows.length && rows[0] !== currentFirstRow) {
       selected = 0; currentFirstRow = rows[0]; lastRows = rows;
     }
+    const oldEngine=document.querySelector('#engine');
+    if (oldEngine && oldEngine.querySelector('option[value="system"]')) {
+      oldEngine.value='system';
+      const legacyAudio=oldEngine.querySelector('option[value="media"]');
+      if (legacyAudio) {legacyAudio.disabled=true; legacyAudio.hidden=true;}
+    }
     rows.forEach((card) => {
       if (card.querySelector('.continue-btn, .native-start-here')) return;
-      if (!card.matches('.sentence, .sentence-card, .line, .line-item, .pair')) return;
+      if (!card.matches('.sentence, .entry, .sentence-card, .line, .line-item, .pair')) return;
       const button=document.createElement('button'); button.type='button';
       button.className='native-start-here'; button.textContent='▶ Nghe nền từ đây';
       card.appendChild(button);
