@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.JavascriptInterface;
@@ -40,6 +41,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.ArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -51,9 +53,11 @@ public final class MainActivity extends Activity implements TtsBackgroundService
     private boolean bound = false;
     private boolean bindingRequested = false;
     private TextView status, filename, voiceButton, speedButton;
-    private Button pauseButton;
+    private Button pauseButton, originalButton;
     private String currentTitle = "Essays 15–22";
     private String selectedVoice = "";
+    private volatile boolean preferOriginal = true;
+    private final ArrayList<File> extractedAudio = new ArrayList<>();
     private float rate = .90f;
     private boolean servicePaused, servicePlaying;
 
@@ -88,6 +92,7 @@ public final class MainActivity extends Activity implements TtsBackgroundService
         super.onCreate(state);
         selectedVoice = getSharedPreferences("reader", MODE_PRIVATE).getString("voice", "");
         rate = getSharedPreferences("reader", MODE_PRIVATE).getFloat("rate", .90f);
+        preferOriginal = getSharedPreferences("reader", MODE_PRIVATE).getBoolean("prefer_original", true);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 72);
         }
@@ -115,6 +120,16 @@ public final class MainActivity extends Activity implements TtsBackgroundService
         voiceButton.setOnClickListener(v -> chooseVoice());
         speedButton = text("⏱ " + String.format(Locale.ROOT, "%.2f", rate) + "×", 12);
         speedButton.setOnClickListener(v -> chooseSpeed());
+        originalButton = button(preferOriginal ? "🎧 Gốc ưu tiên" : "🎙 Chỉ TTS", v -> {
+            preferOriginal = !preferOriginal;
+            getSharedPreferences("reader", MODE_PRIVATE).edit()
+                .putBoolean("prefer_original", preferOriginal).apply();
+            originalButton.setText(preferOriginal ? "🎧 Gốc ưu tiên" : "🎙 Chỉ TTS");
+            Toast.makeText(this, preferOriginal ?
+                "Có bản ghi âm gốc thì nghe gốc, không có sẽ dùng TTS Android" :
+                "Đã chọn chỉ dùng TTS Android", Toast.LENGTH_LONG).show();
+        });
+        row.addView(originalButton, new LinearLayout.LayoutParams(0, dp(36), 2));
         row.addView(voiceButton, new LinearLayout.LayoutParams(0, dp(36), 2));
         row.addView(speedButton, new LinearLayout.LayoutParams(0, dp(36), 1));
         root.addView(row);
@@ -273,15 +288,60 @@ public final class MainActivity extends Activity implements TtsBackgroundService
             } else { loadHtml(asset("essays_15_22.html").getBytes(StandardCharsets.UTF_8)); }
         } catch (Exception e) { Toast.makeText(this, "Lỗi mở file: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
     }
+    private String unpackOriginalSound(String raw) throws IOException {
+        // Drop the previous document's extracted clips before loading another.
+        // Full original HTML remains in last_opened.html for reopen/recovery.
+        synchronized (extractedAudio) {
+            for (File f : extractedAudio) if (f.exists()) f.delete();
+            extractedAudio.clear();
+        }
+        // Only genuinely embedded recorded files, not small WebAudio/no-sleep tones.
+        final Pattern mediaPattern = Pattern.compile(
+            "data:(audio/[a-zA-Z0-9.+-]+|video/mp4);base64,([A-Za-z0-9+/=\\r\\n]{60000,})",
+            Pattern.CASE_INSENSITIVE);
+        Matcher m = mediaPattern.matcher(raw);
+        StringBuffer output = new StringBuffer();
+        int totalBytes = 0, count = 0;
+        while (m.find()) {
+            String mime = m.group(1).toLowerCase(Locale.ROOT);
+            String base64 = m.group(2);
+            String replacement = "data:" + mime + ";base64,";
+            if (count < 12 && base64.length() < 60_000_000 &&
+                totalBytes + (base64.length() * 3L / 4L) <= 120_000_000L) {
+                try {
+                    byte[] audio = Base64.decode(base64, Base64.DEFAULT);
+                    if (audio.length >= 48000) {
+                        String suffix = mime.contains("wav") ? ".wav" :
+                            mime.contains("ogg") ? ".ogg" :
+                            mime.contains("mp4") || mime.contains("aac") ? ".m4a" :
+                            mime.contains("webm") ? ".webm" : ".mp3";
+                        File file = new File(getFilesDir(), "original_audio_" + count + suffix);
+                        try (FileOutputStream out = new FileOutputStream(file)) {
+                            out.write(audio);
+                        }
+                        synchronized (extractedAudio) { extractedAudio.add(file); }
+                        totalBytes += audio.length; count++;
+                    } else replacement = m.group(0);
+                } catch (Exception e) {
+                    replacement = m.group(0); // Preserve unrecognized audio.
+                }
+            } else replacement = m.group(0);
+            m.appendReplacement(output, Matcher.quoteReplacement(replacement));
+        }
+        m.appendTail(output);
+        return output.toString();
+    }
+
     private void loadHtml(byte[] data) throws IOException {
         // Current ChatGPT-produced files are UTF-8, self-contained HTML.
         String raw = new String(data, StandardCharsets.UTF_8);
+        raw = unpackOriginalSound(raw);
         // Older interactive HTML lessons sometimes embed a 14+ MB MP3 as
         // data:audio/... in an <audio src="..."> element. We use native TTS,
         // so remove only that embedded source, keeping the lesson untouched.
         // This prevents large HTML payloads from exhausting WebView memory.
-        raw = Pattern.compile("(?i)\\s+src\\s*=\\s*([\"'])data:audio/[^\"']+\\1")
-            .matcher(raw).replaceAll("");
+        // Large original recording is extracted above for native MediaPlayer.
+        // The HTML stays lightweight, and Android owns playback in background.
         // Historical Chinese lessons call new NoSleep(). Their remote CDN
         // is intentionally blocked by the offline reader. Native Android
         // TTS owns the wake lock, so a harmless compatibility shim suffices.
@@ -290,7 +350,9 @@ public final class MainActivity extends Activity implements TtsBackgroundService
         Matcher m = Pattern.compile("<head(?:\\s[^>]*)?>", Pattern.CASE_INSENSITIVE).matcher(raw);
         String ready = m.find() ? raw.substring(0, m.end()) + injection + raw.substring(m.end()) : injection + raw;
         filename.setText("📄 " + currentTitle);
-        status.setText("Sẵn sàng · " + currentTitle);
+        status.setText((extractedAudio.isEmpty() ? "Không có tiếng gốc · dùng TTS" :
+            "Đã nhận " + extractedAudio.size() + " bản tiếng gốc · " +
+            (preferOriginal ? "Ưu tiên phát gốc" : "Chỉ dùng TTS")) + " · " + currentTitle);
         // Virtual HTTPS origin permits localStorage but no network/filesystem privileges.
         web.loadDataWithBaseURL("https://offline-tts.local/lesson.html", ready, "text/html", "UTF-8", null);
     }
@@ -306,6 +368,32 @@ public final class MainActivity extends Activity implements TtsBackgroundService
         else startService(i);
     }
     private final class BrowserBridge {
+        @JavascriptInterface public boolean hasEmbeddedAudio() {
+            synchronized (extractedAudio) { return preferOriginal && !extractedAudio.isEmpty(); }
+        }
+        @JavascriptInterface public int originalAudioCount() {
+            synchronized (extractedAudio) { return extractedAudio.size(); }
+        }
+        @JavascriptInterface public void playOriginal(int fileIndex, String cues, int from,
+                    boolean one, String chapter, boolean repeatOne, boolean repeatAll) {
+            if (cues == null || cues.length() > 300_000) return;
+            File file;
+            synchronized (extractedAudio) {
+                if (fileIndex < 0 || fileIndex >= extractedAudio.size()) return;
+                file = extractedAudio.get(fileIndex);
+            }
+            Intent intent = new Intent(MainActivity.this, TtsBackgroundService.class)
+                .setAction(TtsBackgroundService.ORIGINAL);
+            intent.putExtra("file", file.getAbsolutePath());
+            intent.putExtra("cues", cues);
+            intent.putExtra("index", from);
+            intent.putExtra("single", one);
+            intent.putExtra("title", chapter == null ? currentTitle : chapter);
+            intent.putExtra("repeatOne", repeatOne);
+            intent.putExtra("repeatAll", repeatAll);
+            intent.putExtra("rate", 1.0f); // Recorded audio must sound natural.
+            runOnUiThread(() -> startSpeaking(intent));
+        }
         @JavascriptInterface public void queue(String strings, int from, boolean one,
                                                String chapter, boolean loopOne, boolean loopBook) {
             if (strings == null || strings.length() > 700_000) return;
@@ -354,7 +442,8 @@ public final class MainActivity extends Activity implements TtsBackgroundService
             String type = event.optString("type");
             if (status != null) status.setText(type.equals("error") ? event.optString("message") :
                 (type.equals("end") ? "Đã đọc xong" :
-                 (servicePaused ? "Tạm dừng" : servicePlaying ? "Đang đọc" : "Sẵn sàng")
+                 (servicePaused ? "Tạm dừng" : servicePlaying ?
+                    (event.optString("mode").equals("original") ? "🎧 Đang phát tiếng gốc" : "🎙 Đang đọc TTS") : "Sẵn sàng")
                  + (n > 0 ? " · Câu " + i + "/" + n : "")));
             if (pauseButton != null) pauseButton.setText(servicePaused ? "▶ Tiếp tục" : "⏸ Tạm dừng");
             callJs("window.__NativeReader&&window.__NativeReader.onNative(JSON.parse(" +
