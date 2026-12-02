@@ -34,6 +34,18 @@ jobs:
         run: node --check app/src/main/assets/reader-bridge.js
       - name: Compile debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Verify APK installability basics
+        shell: bash
+        run: |
+          set -e
+          SDK_PATH="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          TOOLS="$SDK_PATH/build-tools/35.0.0"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          "$TOOLS/zipalign" -c -v 4 "$APK"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          "$TOOLS/aapt" dump badging "$APK" | head -n 8
+          "$TOOLS/aapt" dump badging "$APK" | grep -q "package: name='vn.htmltts.reader.universal'"
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
         with:
